@@ -17,8 +17,143 @@
 #include <signal.h>
 #include "../include/types.hpp"
 #include "../include/utilities.hpp"
+#include <queue>
+#include <string.h>
+#include <arpa/inet.h>
 
 using namespace std;
+
+typedef struct job_pool {
+	job_struct* jobs;       //maybe use a vector
+	int start;
+	int end;
+	int count;
+    int size;
+} job_pool_struct;
+
+int num_of_items = 25;
+
+pthread_mutex_t mtx;
+pthread_cond_t cond_nonempty;
+pthread_cond_t cond_nonfull;
+job_pool_struct pool;
+
+void initialize(job_pool_struct *pool, int bufferSize) {
+	pool->start = 0;
+	pool->end = -1;
+	pool->count = 0;
+    pool->jobs = new job_struct[bufferSize];    //maybe use a vector to avoid new
+    pool->size = bufferSize;
+}
+
+void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
+	pthread_mutex_lock(&mtx);
+	while (pool->count >= pool->size) {
+		printf(">> Found Buffer Full \n");
+		pthread_cond_wait(&cond_nonfull, &mtx);
+		}
+	pool->end = (pool->end + 1) % pool->size;
+	pool->jobs[pool->end] = job;
+	pool->count++;
+    pthread_cond_signal(&cond_nonempty);
+	pthread_mutex_unlock(&mtx);
+}
+
+int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool into the *job variable
+	pthread_mutex_lock(&mtx);
+	while (pool->count <= 0) {  //empty pool
+		printf(">> Found Buffer Empty \n");
+		pthread_cond_wait(&cond_nonempty, &mtx);    //wait for the producer to put a job (check if the producer has more jobs to produce)
+	}
+	*job = pool->jobs[pool->start]; //get the job from the pool
+	pool->start = (pool->start + 1) % pool->size;
+	pool->count--;
+    pthread_cond_signal(&cond_nonfull);
+	pthread_mutex_unlock(&mtx);
+	return 1;
+}
+
+void * producer(void * ptr) {    //if there are jobs it puts them in the pool in order to get them fullfiled 
+    queue<config_entries_struct> *config_queue = (queue<config_entries_struct>*) ptr;
+	while (!config_queue->empty()) {    //while config queue is not empty 
+        //get an item from the config_queue
+        config_entries_struct config_entry;
+        config_entry = config_queue->front();
+        config_queue->pop();
+        //connect to source_host:source_port
+        int sock;
+        if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+            perror("socket creation");
+            exit(1);
+        }
+        struct sockaddr_in server;
+        server.sin_family = AF_INET;
+        server.sin_port = htons(config_entry.source_port);  //in which port i will connect
+        if (inet_pton(AF_INET, config_entry.source_host.c_str(), &server.sin_addr) <= 0) {     //the ip that we want to connect converterd to binary
+            perror("inet_pton");
+            exit(1);
+        }
+        if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
+            perror("connect");
+        }
+        printf ( "Connecting to %s port %d \n" , config_entry.source_host, config_entry.source_port);
+
+        //send LIST
+        char msg[256];
+        snprintf(msg, sizeof(msg),"LIST %s", config_entry.source_dir.c_str());
+        printf("Sending: %s", msg);
+        if (write(sock, msg, strlen(msg)) == -1) {  //write the msg to the socket 
+            perror("write LIST");
+            exit(1);
+        }
+        //wait to receive files
+        char file_list[256];
+        if (read(sock, file_list, strlen(file_list)) == -1) {
+            perror("read files list");
+            exit(1);
+        }
+        
+        //make jobs
+        //wait if pool is full(pthread_cond_wait)
+        //place job in the pool
+        job_struct job;
+		place(&pool, job); //put jobs in the pool
+        printf("Producer added a job\n");
+		//num_of_items--;
+		pthread_cond_signal(&cond_nonempty);    //signal consumers that the pool is no more empty 
+		usleep(1000);
+	}
+    //signal no more jobs 
+    pthread_mutex_lock(&mtx);
+    //num_of_items = 0;
+    pthread_cond_broadcast(&cond_nonempty);
+    pthread_mutex_unlock(&mtx);
+	pthread_exit(0);
+}
+
+void * worker(void *argp) {   //get jobs from the pool and fullfil them 
+    //int id = *((int*)argp);
+
+    //send LIST
+
+
+
+
+    job_struct job;
+
+    while(true) {       //keep getting jobs 
+        int has_job = obtain(&pool, &job);
+        if (!has_job) {
+            break; // no more jobs
+        }
+        //perfrom the copy
+        printf("Worker %d: ", id);
+    }
+    //no more jobs
+    printf("Worker %d finished\n", id);
+	pthread_exit(0);
+}
+
 
 void printSyncInfoMemStore(unordered_map<string, sync_info_struct>& store) {
     cout << "in" << endl;
@@ -67,6 +202,8 @@ int main (int argc, char* argv[]) {
 
     //read config file 
     unordered_map<string, sync_info_struct> sync_info_mem_store;
+    vector<config_entries_struct> config_entries;
+    queue<config_entries_struct> config_entries_queue;
 
     ifstream configFile(config_file);
     if (!configFile) {
@@ -105,8 +242,24 @@ int main (int argc, char* argv[]) {
         info.error_count = 0;
         info.active = false;
         //info.last_sync_time = NULL;
-
         sync_info_mem_store[source_dir] = info;
+
+        //place all the config entries in a vector
+        config_entries_struct config_entry;
+        config_entry.source_dir = source_dir;
+        config_entry.source_port = atoi(source_port.c_str());
+        config_entry.source_host = source_host;
+
+        config_entry.target_dir = target_dir;
+        config_entry.target_port = atoi(target_port.c_str());
+        config_entry.target_host = target_host;
+
+        config_entries.push_back(config_entry);
+        config_entries_queue.push(config_entry);
+    }
+    for (const auto& pair : config_entries) {
+        std::cout << "SOURCE: " << pair.source_dir << "@" << pair.source_host << ":" << pair.source_port << "\n";
+        std::cout << "TARGET: " << pair.target_dir << "@" << pair.target_host << ":" << pair.target_port << "\n";
     }
 
     //create socket for receiving messages from nfs_console
@@ -125,8 +278,26 @@ int main (int argc, char* argv[]) {
     //have to listen for inbound connections now 
 
     //init worker thread pool of worker_limit threads
+    initialize(&pool, bufferSize);
+    pthread_mutex_init(&mtx, 0);
+	pthread_cond_init(&cond_nonempty, 0);
+	pthread_cond_init(&cond_nonfull, 0);
+    
+    //start worker threads  tids = malloc ( n * sizeof ( pthread_t ) ) ) maybe use a vector
+    vector<pthread_t> workers(worker_limit);
+    for (int i=0 ; i<worker_limit ; i++) {
+        pthread_create(&workers[i], NULL, worker, NULL);    
+    }
+
+    //start producer thread
+    pthread_t prodcuer_thread;
+    pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
+
+
 
     printSyncInfoMemStore(sync_info_mem_store);
+
+    while(true) {}
 
 
     return 0;

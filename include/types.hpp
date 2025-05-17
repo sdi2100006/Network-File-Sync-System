@@ -17,12 +17,14 @@ typedef struct sync_info {
 } sync_info_struct;
 
 typedef struct job {
-    string source;
-    string dest;
-    string operation;
+    string source_host;
+    int source_port;
+    string source_dir;
+    string target_host;
+    int target_port;
+    string target_dir;
     string filename;
-    bool fromconsole;
-    bool sync;
+    string operation;
 } job_struct;
 
 typedef struct report_info{
@@ -35,3 +37,12 @@ typedef struct report_info{
     string errors;
     int num;
 } report_info_struct;
+
+typedef struct config_entries {
+    string source_host;
+    int source_port;
+    string source_dir;
+    string target_host;
+    int target_port;
+    string target_dir;
+} config_entries_struct;
