@@ -96,22 +96,36 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
             perror("connect");
         }
-        printf ( "Connecting to %s port %d \n" , config_entry.source_host, config_entry.source_port);
+        printf ( "Connecting to %s port %d \n" , config_entry.source_host.c_str(), config_entry.source_port);
 
         //send LIST
         char msg[256];
         snprintf(msg, sizeof(msg),"LIST %s", config_entry.source_dir.c_str());
-        printf("Sending: %s", msg);
+        printf("Sending: %s\n", msg);
         if (write(sock, msg, strlen(msg)) == -1) {  //write the msg to the socket 
             perror("write LIST");
             exit(1);
         }
         //wait to receive files
-        char file_list[256];
-        if (read(sock, file_list, strlen(file_list)) == -1) {
+        cout << "Waiting for files list" << endl;
+        char file_list[256];        
+
+        if (read(sock, file_list, sizeof(file_list)) == -1) {
             perror("read files list");
             exit(1);
         }
+        cout << "Received: " << file_list << endl;
+        //read the file_list in a vector MAKE IT A FUNCTION 
+        vector<string> files;
+        istringstream iss(file_list);
+        string file;
+        while (getline(iss, file)) {
+            files.push_back(file);
+        }
+        for (int i = 0; i < files.size(); i++) {
+            cout << "File: " << files[i] << endl;
+        }
+    
         
         //make jobs
         //wait if pool is full(pthread_cond_wait)
@@ -130,7 +144,7 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
     pthread_mutex_unlock(&mtx);
 	pthread_exit(0);
 }
-
+/*
 void * worker(void *argp) {   //get jobs from the pool and fullfil them 
     //int id = *((int*)argp);
 
@@ -152,7 +166,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
     //no more jobs
     printf("Worker %d finished\n", id);
 	pthread_exit(0);
-}
+}*/
 
 
 void printSyncInfoMemStore(unordered_map<string, sync_info_struct>& store) {
@@ -284,11 +298,11 @@ int main (int argc, char* argv[]) {
 	pthread_cond_init(&cond_nonfull, 0);
     
     //start worker threads  tids = malloc ( n * sizeof ( pthread_t ) ) ) maybe use a vector
-    vector<pthread_t> workers(worker_limit);
+   /* vector<pthread_t> workers(worker_limit);
     for (int i=0 ; i<worker_limit ; i++) {
         pthread_create(&workers[i], NULL, worker, NULL);    
     }
-
+*/
     //start producer thread
     pthread_t prodcuer_thread;
     pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
