@@ -151,29 +151,53 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
     pthread_mutex_unlock(&mtx);
 	pthread_exit(0);
 }
-/*
+
 void * worker(void *argp) {   //get jobs from the pool and fullfil them 
-    //int id = *((int*)argp);
+    while (true) {
+        //grab a job from the pool
+        job_struct job;
+        obtain(&pool, &job); //get a job from the pool. if there are none it blocks and waits for a job to be added
 
-    //send LIST
-
-
-
-
-    job_struct job;
-
-    while(true) {       //keep getting jobs 
-        int has_job = obtain(&pool, &job);
-        if (!has_job) {
-            break; // no more jobs
+        //connect to source_host:source_port
+        int sock_source;
+        if ((sock_source = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+            perror("socket creation");
+            exit(1);
         }
-        //perfrom the copy
-        printf("Worker %d: ", id);
+        struct sockaddr_in server_source;
+        server_source.sin_family = AF_INET;
+        server_source.sin_port = htons(job.source_port);  //in which port i will connect
+        if (inet_pton(AF_INET, job.source_host.c_str(), &server_source.sin_addr) <= 0) {     //the ip that we want to connect converterd to binary
+            perror("inet_pton");
+            exit(1);
+        }
+        if (connect(sock_source, (struct sockaddr*)&server_source, sizeof(server_source)) < 0) {
+            perror("connect");
+        }
+        printf ( "Connecting to %s port %d \n" , job.source_host.c_str(), job.source_port);
+
+        //connect to target_host:target_port
+        int sock_target;
+        if ((sock_target = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+            perror("socket creation");
+            exit(1);
+        }
+        struct sockaddr_in server_target;
+        server_target.sin_family = AF_INET;
+        server_target.sin_port = htons(job.target_port);  //in which port i will connect
+        if (inet_pton(AF_INET, job.target_host.c_str(), &server_target.sin_addr) <= 0) {     //the ip that we want to connect converterd to binary
+            perror("inet_pton");
+            exit(1);
+        }
+        if (connect(sock_target, (struct sockaddr*)&server_target, sizeof(server_target)) < 0) {
+            perror("connect");
+        }
+        printf ( "Connecting to %s port %d \n" , job.target_host.c_str(), job.target_port);
+
+        //send pull to client t pull data from source 
+
     }
-    //no more jobs
-    printf("Worker %d finished\n", id);
-	pthread_exit(0);
-}*/
+}
 
 
 void printSyncInfoMemStore(unordered_map<string, sync_info_struct>& store) {
