@@ -125,7 +125,7 @@ int main(int argc, char *argv[]) {
                 response_list +=files[i];
                 response_list += '\n';
             }
-            response_list += ".";
+            response_list += ".\n";
             cout << "Response: " << response_list << endl;
             //send response to manager
             if (write(new_sock, response_list.c_str(), response_list.length()) == -1) {

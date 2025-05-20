@@ -109,7 +109,7 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         //wait to receive files
         cout << "Waiting for files list" << endl;
         char file_list[256];        
-
+        memset(file_list, 0, sizeof(file_list)); //clear the buffer
         if (read(sock, file_list, sizeof(file_list)) == -1) {
             perror("read files list");
             exit(1);
@@ -125,17 +125,24 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         for (int i = 0; i < files.size(); i++) {
             cout << "File: " << files[i] << endl;
         }
-    
-        
-        //make jobs
-        //wait if pool is full(pthread_cond_wait)
-        //place job in the pool
-        job_struct job;
-		place(&pool, job); //put jobs in the pool
-        printf("Producer added a job\n");
-		//num_of_items--;
-		pthread_cond_signal(&cond_nonempty);    //signal consumers that the pool is no more empty 
-		usleep(1000);
+
+        for (int i = 0; i < files.size(); i++) {
+            //make a job
+            job_struct job;
+            job.source_host = config_entry.source_host;
+            job.source_port = config_entry.source_port;
+            job.source_dir = config_entry.source_dir;
+
+            job.target_host = config_entry.target_host;
+            job.target_port = config_entry.target_port;
+            job.target_dir = config_entry.target_dir;
+            job.filename = files[i];
+
+            //place the job in the pool if the pool is not full else wait on condition variable
+            //lock the mutex
+            place(&pool, job); //put jobs in the pool
+            printf("Producer added a job\n");
+        }
 	}
     //signal no more jobs 
     pthread_mutex_lock(&mtx);
