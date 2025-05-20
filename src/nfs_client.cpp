@@ -155,6 +155,13 @@ int main(int argc, char *argv[]) {
                     string file_data = buffer.str();
                     file_content = to_string(file_size) + " " + file_data + "\n";
                 }
+                cout << file_content << endl;
+                //send back to the manager
+                if (write(new_sock, file_content.c_str(), file_content.length()) == -1) {
+                    perror("write PULL");
+                    close(new_sock);
+                    exit(1);
+                }
             }
 
 
