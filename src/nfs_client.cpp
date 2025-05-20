@@ -134,12 +134,30 @@ int main(int argc, char *argv[]) {
                 exit(1);
             }
 
-        } else if(strcmp(parts[0].c_str(), "SYNC") == 0) {  //the source directory
-            cout << "Received: " << command << endl;
-
-
         } else if(strcmp(parts[0].c_str(), "PULL") == 0) {  //the source directory
             cout << "Received: " << command << endl;
+            //open the file
+            string file_content;
+            ifstream file(parts[1].c_str());
+            if(!file) {
+                file_content = "-1 File not found\n";
+                cout << file_content << endl;
+            } else {
+                //get the file size
+                int file_size = get_file_size(parts[1]);
+                if (file_size == -1) {
+                    perror("get_file_size");
+                    exit(1);
+                } else {
+                    //get the file content in a string 
+                    stringstream buffer;
+                    buffer << file.rdbuf();
+                    string file_data = buffer.str();
+                    file_content = to_string(file_size) + " " + file_data + "\n";
+                }
+            }
+
+
 
         } else if(strcmp(parts[0].c_str(), "PUSH") == 0) {  //to the target directory
             cout << "Received: " << command << endl;

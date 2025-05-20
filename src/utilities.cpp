@@ -2,6 +2,9 @@
 #include <ctime>
 #include <cstdlib>
 #include <sstream>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace std;
 
@@ -31,4 +34,13 @@ vector<string> split(string str, char delimeter) {
     }
 
     return parts;
+}
+
+int get_file_size(string filepath) {
+    struct stat file_stat;
+    if (stat(filepath.c_str(), &file_stat) == -1) {
+        perror("stat");
+        return -1;
+    }
+    return file_stat.st_size;
 }

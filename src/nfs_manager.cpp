@@ -195,6 +195,21 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         printf ( "Connecting to %s port %d \n" , job.target_host.c_str(), job.target_port);
 
         //send pull to client t pull data from source 
+        char msg[256];
+        snprintf(msg, sizeof(msg),"PULL %s/%s", job.source_dir.c_str(), job.filename.c_str());
+        printf("Sending: %s\n", msg);
+        if (write(sock_source, msg, strlen(msg)) == -1) {  //write the msg to the socket 
+            perror("write LIST");
+            exit(1);
+        } 
+        //read the chunk the client sent
+        cout << "Waiting for file content" << endl;
+        //read repeatedly until filesize bytes are read
+        char buffer[1024];
+        int bytes_read; 
+        int total_bytes_read = 0;
+        int file_size = get_file_size(job.source_dir + "/" + job.filename);
+
 
     }
 }
