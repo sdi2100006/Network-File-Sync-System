@@ -49,7 +49,8 @@ void initialize(job_pool_struct *pool, int bufferSize) {
 void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
 	pthread_mutex_lock(&mtx);
 	while (pool->count >= pool->size) {
-		printf(">> Found Buffer Full \n");
+		//printf(">> Found Buffer Full \n");
+        cout << "Found Buffer Full" << endl;
 		pthread_cond_wait(&cond_nonfull, &mtx);
 		}
 	pool->end = (pool->end + 1) % pool->size;
@@ -62,7 +63,8 @@ void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
 int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool into the *job variable
 	pthread_mutex_lock(&mtx);
 	while (pool->count <= 0) {  //empty pool
-		printf(">> Found Buffer Empty \n");
+		//printf(">> Found Buffer Empty \n");
+        cout << "Found Buffer Empty" << endl;
 		pthread_cond_wait(&cond_nonempty, &mtx);    //wait for the producer to put a job (check if the producer has more jobs to produce)
 	}
 	*job = pool->jobs[pool->start]; //get the job from the pool
@@ -96,12 +98,14 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
             perror("connect");
         }
-        printf ( "Connecting to %s port %d \n" , config_entry.source_host.c_str(), config_entry.source_port);
+        //printf ( "Producer Connecting to %s port %d \n" , config_entry.source_host.c_str(), config_entry.source_port);
+        cout << "Producer connecting to " << config_entry.source_host <<  " port " << config_entry.source_port << endl;
 
         //send LIST
         char msg[256];
         snprintf(msg, sizeof(msg),"LIST %s", config_entry.source_dir.c_str());
-        printf("Sending: %s\n", msg);
+        cout << "Sending: " << msg << endl;
+        //printf("Sending: %s\n", msg);
         if (write(sock, msg, strlen(msg)) == -1) {  //write the msg to the socket 
             perror("write LIST");
             exit(1);
@@ -141,7 +145,8 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
             //place the job in the pool if the pool is not full else wait on condition variable
             //lock the mutex
             place(&pool, job); //put jobs in the pool
-            printf("Producer added a job\n");
+            //printf("Producer added a job\n");
+            cout << "Producer added a job" << endl;
         }
 	}
     //signal no more jobs 
@@ -157,7 +162,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         //grab a job from the pool
         job_struct job;
         obtain(&pool, &job); //get a job from the pool. if there are none it blocks and waits for a job to be added
-
+        cout << "worker got a job" << endl;
         //connect to source_host:source_port
         int sock_source;
         if ((sock_source = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
@@ -172,9 +177,10 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             exit(1);
         }
         if (connect(sock_source, (struct sockaddr*)&server_source, sizeof(server_source)) < 0) {
-            perror("connect");
+            perror("worker connect");
         }
-        printf ( "Connecting to %s port %d \n" , job.source_host.c_str(), job.source_port);
+        //printf ( "Worker Connecting to %s port %d \n" , job.source_host.c_str(), job.source_port);
+        cout << "Worker connecting to " << job.source_host <<  " port " << job.source_port << endl;
 
         //connect to target_host:target_port
         int sock_target;
@@ -192,23 +198,73 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         if (connect(sock_target, (struct sockaddr*)&server_target, sizeof(server_target)) < 0) {
             perror("connect");
         }
-        printf ( "Connecting to %s port %d \n" , job.target_host.c_str(), job.target_port);
+        printf ( "Worker Connecting to %s port %d \n" , job.target_host.c_str(), job.target_port);
+
+        //if the job is "." we have finished with the directory 
+        if (job.filename == ".") {
+            cout << "Worker finished with directory" << endl;
+            //log message 
+            close(sock_source);
+            close(sock_target);
+            continue;
+        }
 
         //send pull to client t pull data from source 
         char msg[256];
         snprintf(msg, sizeof(msg),"PULL %s/%s", job.source_dir.c_str(), job.filename.c_str());
-        printf("Sending: %s\n", msg);
+        //printf("Sending: %s\n", msg);
+        cout << "Sending: " << msg << endl;
         if (write(sock_source, msg, strlen(msg)) == -1) {  //write the msg to the socket 
             perror("write LIST");
             exit(1);
         } 
         //read the chunk the client sent
         cout << "Waiting for file content" << endl;
+
+        //read the filesize from the source socket 
+        char file_size[256];
+        int total_bytes_read = 0;
+        total_bytes_read = read(sock_source, file_size, sizeof(file_size));
+        if (total_bytes_read == -1) {
+            perror("read file size");
+            exit(1);
+        }
+        cout << "Received: " << file_size << endl;
+        //get the file size and the content
+        vector<string> parts;
+        parts = split(file_size, ' ');
+        int filesize = atoi(parts[0].c_str());  //how many bytes the file has
+        total_bytes_read = parts[1].size(); //how many bytes we have read
+        //check for error (-1)
+        if (filesize == -1) {
+            cout << "Error: " << parts[1] << endl;
+            perror("Error in file size");
+            exit(1);
+        }
+        //send the first part to the target socket
+            ///.......
+
         //read repeatedly until filesize bytes are read
-        char buffer[1024];
+        while (total_bytes_read < filesize) {
+            char buffer[1024];
+            int bytes_read = read(sock_source, buffer, sizeof(buffer));
+            if (bytes_read == -1) {
+                perror("read file content");
+                exit(1);
+            }
+            //write the buffer to the target socket
+                //.......
+            /*if (write(sock_target, buffer, bytes_read) == -1) {
+                perror("write file content");
+                exit(1);
+            }*/
+            total_bytes_read += bytes_read;
+            cout << "\nRead from source: " << buffer << endl;
+        }
+        /*char buffer[1024];
         int bytes_read; 
         int total_bytes_read = 0;
-        int file_size = get_file_size(job.source_dir + "/" + job.filename);
+        int file_size = get_file_size(job.source_dir + "/" + job.filename);*/
 
 
     }
@@ -344,20 +400,25 @@ int main (int argc, char* argv[]) {
 	pthread_cond_init(&cond_nonfull, 0);
     
     //start worker threads  tids = malloc ( n * sizeof ( pthread_t ) ) ) maybe use a vector
-   /* vector<pthread_t> workers(worker_limit);
+    vector<pthread_t> workers(worker_limit);
     for (int i=0 ; i<worker_limit ; i++) {
-        pthread_create(&workers[i], NULL, worker, NULL);    
+        pthread_create(&workers[i], NULL, worker, NULL);
+        
+        //printf("Worker thread %d created\n", i);
+        cout << "Worker thread " << i << " created" << endl;
     }
-*/
     //start producer thread
+    cout << "Starting producer thread" << endl;
     pthread_t prodcuer_thread;
     pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
 
 
+    while (true) {
 
-    printSyncInfoMemStore(sync_info_mem_store);
+    }
+    //printSyncInfoMemStore(sync_info_mem_store);
 
-    while(true) {}
+    //while(true) {}
 
 
     return 0;
