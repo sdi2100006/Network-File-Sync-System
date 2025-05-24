@@ -104,7 +104,7 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         //send LIST
         char msg[256];
         snprintf(msg, sizeof(msg),"LIST %s", config_entry.source_dir.c_str());
-        cout << "Sending: " << msg << endl;
+        cout << "SENDING: " << msg << endl;
         //printf("Sending: %s\n", msg);
         if (write(sock, msg, strlen(msg)) == -1) {  //write the msg to the socket 
             perror("write LIST");
@@ -210,40 +210,53 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         }
 
         //send pull to client t pull data from source 
+        cout << "MAnager sending PULL to client" << endl;
         char msg[256];
         snprintf(msg, sizeof(msg),"PULL %s/%s", job.source_dir.c_str(), job.filename.c_str());
         //printf("Sending: %s\n", msg);
-        cout << "Sending: " << msg << endl;
+        cout << "SENDING: " << msg << endl;
         if (write(sock_source, msg, strlen(msg)) == -1) {  //write the msg to the socket 
             perror("write LIST");
             exit(1);
         } 
         //read the chunk the client sent
-        cout << "Waiting for file content" << endl;
+        cout << "Waiting for response from the pull request" << endl;
 
         //read the filesize from the source socket 
-        char file_size[256];
+        char file_size[1024];
         int total_bytes_read = 0;
         total_bytes_read = read(sock_source, file_size, sizeof(file_size));
         if (total_bytes_read == -1) {
             perror("read file size");
             exit(1);
         }
-        cout << "Received: " << file_size << endl;
+        file_size[total_bytes_read] = '\0'; //null termintae JUST TRYING 
+        cout << "Received the first chunk of the file: " << file_size << endl;
         //get the file size and the content
         vector<string> parts;
         parts = split(file_size, ' ');
+        //recombine the parts
+        string file_data = parts[1];
+        for (int i=2 ; i<parts.size() ; i++) {
+            file_data += " " + parts[i];
+        }
         int filesize = atoi(parts[0].c_str());  //how many bytes the file has
-        total_bytes_read = parts[1].size(); //how many bytes we have read
+        total_bytes_read = file_data.size(); //how many bytes we have read from the file
+        cout << "File size: " << filesize << endl;
         //check for error (-1)
         if (filesize == -1) {
-            cout << "Error: " << parts[1] << endl;
+            cout << "Error: " << file_data << endl;
             perror("Error in file size");
             exit(1);
         }
         //send the first part to the target socket
-            ///.......
-
+        string command;
+        command = "PUSH " + job.target_dir + "/" + job.filename + " " + "-1" + " " + file_data;
+        cout << "Sending PUSH COMMAND TO CLIENT: " << command << endl;
+        if (write(sock_target, command.c_str(), command.size()) == -1) {  
+            perror("write LIST");
+            exit(1);
+        }
         //read repeatedly until filesize bytes are read
         while (total_bytes_read < filesize) {
             char buffer[1024];
@@ -252,15 +265,19 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
                 perror("read file content");
                 exit(1);
             }
-            //write the buffer to the target socket
-                //.......
-            /*if (write(sock_target, buffer, bytes_read) == -1) {
-                perror("write file content");
+            buffer[bytes_read] = '\0'; //JUST TRYING
+
+            string command;
+            command = "PUSH " + job.target_dir + "/" + job.filename + " " + to_string(bytes_read) + " " + string(buffer, bytes_read);
+            cout << "Sending PUSH COMMAND TO CLIENT: " << command << endl;
+            if (write(sock_target, command.c_str(), command.size()) == -1) {  
+                perror("write LIST");
                 exit(1);
-            }*/
+            }
             total_bytes_read += bytes_read;
-            cout << "\nRead from source: " << buffer << endl;
+            //cout << "\nReICEIVED FROM THE SOURCE CLIENT " << buffer << endl;
         }
+        command = "PUSH " + job.target_dir + "/" + job.filename + " " + "0" + ".";
         /*char buffer[1024];
         int bytes_read; 
         int total_bytes_read = 0;

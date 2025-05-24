@@ -21,8 +21,11 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <fcntl.h>
 
 using namespace std;
+
+#define perm 0644
 
 //parses the given directory and retruns a vector containing the file names
 vector<char*> parse_directory(const char dirname[]) {
@@ -101,18 +104,27 @@ int main(int argc, char *argv[]) {
         cout << "Accepted connection from client" << endl;
 
         //receive data from the client
-        char command[256];
-        int bytes_received = read(new_sock, command, sizeof(command));
+        char command[1024];
+        memset(command, 0, sizeof(command)); //clear the buffer
+
+        int bytes_received = read(new_sock, command, sizeof(command)-1);
         if (bytes_received < 0) {
             perror("read");
             close(new_sock);
-            continue;
+            exit(1);
         }
+        cout << "catch: " << command << endl;
+        cout << "bytes received: " << bytes_received << endl;
         command[bytes_received] = '\0';
         vector<string> parts;
         parts = split(command, ' ');
-
-        if (strcmp(parts[0].c_str(), "LIST") == 0) {
+        cout << "Received: " << command << endl;
+        cout << "Parts size: " << parts.size() << endl;
+        //print the parts
+        for (int i = 0; i < parts.size(); i++) {
+            cout << "Part " << i << ": " << parts[i] << endl;
+        }
+        if (parts[0] == "LIST") {  //the source directory
             cout << "Received: " << command << endl;
             //get the files in the directory
             vector<char*> files = parse_directory(parts[1].c_str());
@@ -134,7 +146,7 @@ int main(int argc, char *argv[]) {
                 exit(1);
             }
 
-        } else if(strcmp(parts[0].c_str(), "PULL") == 0) {  //the source directory
+        } else if (parts[0] == "PULL") {  //the source directory
             cout << "Received: " << command << endl;
             //open the file
             string file_content;
@@ -153,9 +165,9 @@ int main(int argc, char *argv[]) {
                     stringstream buffer;
                     buffer << file.rdbuf();
                     string file_data = buffer.str();
-                    file_content = to_string(file_size) + " " + file_data + "\n";
+                    file_content = to_string(file_size) + " " + file_data;
                 }
-                cout << file_content << endl;
+                cout << "CLIENT ABOUT TO SEND FILE CONTENT: " << file_content << endl;
                 //send back to the manager
                 if (write(new_sock, file_content.c_str(), file_content.length()) == -1) {
                     perror("write PULL");
@@ -164,10 +176,48 @@ int main(int argc, char *argv[]) {
                 }
             }
 
+        } else if(parts[0] == "PUSH") {  //to the target directory
+            cout << "Received FROM TJE MANAGER: " << command << endl;
 
+            string file_path = parts[1];
+            int chunk_size = atoi(parts[2].c_str());
+            string data = parts[3];
 
-        } else if(strcmp(parts[0].c_str(), "PUSH") == 0) {  //to the target directory
-            cout << "Received: " << command << endl;
+            int fd;
+
+            if (chunk_size == -1) {
+                //open the file for writing and truncate
+                cout << "Opening file for writing and truncating: " << file_path << endl;
+                fd = open(file_path.c_str(), O_WRONLY | O_TRUNC, perm);
+                if (fd == -1) {
+                    perror("open file");
+                    exit(1);
+                }
+                //write the first chunk
+                if (write(fd, data.c_str(), data.length()) == -1) {
+                    perror("write file");
+                    exit(1);
+                }
+                cout << "First chunk written to file: " << file_path << endl;
+                close(fd);
+            } else if (chunk_size > 0) {
+                //open the file for writing and append
+                fd = open(file_path.c_str(), O_WRONLY | O_APPEND, perm);
+                if (fd == -1) {
+                    perror("open file");
+                    exit(1);
+                }
+                //write the chunk
+                if (write(fd, data.c_str(), data.length()) == -1) {
+                    perror("write file");
+                    exit(1);
+                }
+                close(fd);
+            } else if (chunk_size == 0) {
+                //close the file
+                //close(fd);
+                cout << "File transfer complete" << endl;
+            }
             
         } else {
             cout << "Unknown command: " << command << endl;
