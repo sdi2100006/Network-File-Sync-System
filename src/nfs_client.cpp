@@ -103,130 +103,214 @@ int main(int argc, char *argv[]) {
         }
         cout << "Accepted connection from client" << endl;
 
-        //receive data from the client
-        char command[1024];
-        memset(command, 0, sizeof(command)); //clear the buffer
-
-        int bytes_received = read(new_sock, command, sizeof(command)-1);
-        if (bytes_received < 0) {
-            perror("read");
+        //read the command from the socket
+        string command;
+        command.clear();
+        cout << "Waiting for command from manager" << endl;
+        int bytes_read_command = 0;
+        //read the command from the socket
+        bytes_read_command = read_until_delim(new_sock, command, ' ');  //read until we find a space
+        if (bytes_read_command < 4) {
+            cout << "Error reading command from manager" << endl;
             close(new_sock);
             exit(1);
         }
-        cout << "catch: " << command << endl;
-        cout << "bytes received: " << bytes_received << endl;
-        command[bytes_received] = '\0';
-        vector<string> parts;
-        parts = split(command, ' ');
-        cout << "Received: " << command << endl;
-        cout << "Parts size: " << parts.size() << endl;
-        //print the parts
-        for (int i = 0; i < parts.size(); i++) {
-            cout << "Part " << i << ": " << parts[i] << endl;
-        }
-        if (parts[0] == "LIST") {  //the source directory
-            cout << "Received: " << command << endl;
-            //get the files in the directory
-            vector<char*> files = parse_directory(parts[1].c_str());
-            for (int i = 0; i < files.size(); i++) {
-                cout << files[i] << endl;
+        cout << "Command received: " << command << endl;
+
+        if (command == "LIST") {
+            //read the path in a loop until we find a newline
+            string path;
+            int bytes_read_path = 0;
+            bytes_read_path = read_until_delim(new_sock, path, '\n');  //read until we find a newline
+            if (bytes_read_path < 0) {
+                cout << "Error reading path from manager" << endl;
+                close(new_sock);
+                exit(1);
             }
-            //put the files in a buffer response
-            string response_list;
-            for (int i=0 ; i<files.size() ; i++) {
-                response_list +=files[i];
-                response_list += '\n';
+            cout << "Path received: " << path << endl;
+
+            //parse the directory and return the file names
+            vector<char*> files = parse_directory(path.c_str());
+            //put the file names in a string
+            string files_list;
+            for (size_t i = 0; i < files.size(); i++) {
+                files_list += string(files[i]) + "\n";  //add a newline after each file name
             }
-            response_list += ".\n";
-            cout << "Response: " << response_list << endl;
-            //send response to manager
-            if (write(new_sock, response_list.c_str(), response_list.length()) == -1) {
-                perror("write LIST");
+            files_list += ".\n";  //add a .\n at the end to indicate the end of the list
+            cout << "Files list: " << files_list << endl;
+
+            //send it back to the manager
+            int bytes_written = write_all(new_sock, files_list.c_str(), files_list.size());
+            if (bytes_written < 0) {
+                cout << "Error writing files list to manager" << endl;
                 close(new_sock);
                 exit(1);
             }
 
-        } else if (parts[0] == "PULL") {  //the source directory
-            cout << "Received: " << command << endl;
-            //open the file
-            string file_content;
-            ifstream file(parts[1].c_str());
-            if(!file) {
-                file_content = "-1 File not found\n";
-                cout << file_content << endl;
-            } else {
-                //get the file size
-                int file_size = get_file_size(parts[1]);
-                if (file_size == -1) {
-                    perror("get_file_size");
-                    exit(1);
-                } else {
-                    //get the file content in a string 
-                    stringstream buffer;
-                    buffer << file.rdbuf();
-                    string file_data = buffer.str();
-                    file_content = to_string(file_size) + " " + file_data;
-                }
-                cout << "CLIENT ABOUT TO SEND FILE CONTENT: " << file_content << endl;
-                //send back to the manager
-                if (write(new_sock, file_content.c_str(), file_content.length()) == -1) {
-                    perror("write PULL");
+        } else if (command == "PULL") {
+            //read the path in a loop until we find a newline
+            string path;
+            int bytes_read_path = 0;
+            bytes_read_path = read_until_delim(new_sock, path, '\n');  //read until we find a newline
+            if (bytes_read_path <0) {
+                cout << "Error reading path from manager" << endl;
+                close(new_sock);
+                exit(1);
+            }
+            cout << "Path received: " << path << endl;
+
+            //get the file size
+            int file_size = get_file_size(path);
+            if (file_size < 0) {
+                cout << "Error getting file size" << endl;
+                close(new_sock);
+                exit(1);
+            }
+            cout << "File size: " << file_size << endl;
+            //get the file content
+            ifstream file(path);
+            if (!file) {
+                cout << "Error opening file: " << path << endl;
+                close(new_sock);
+                exit(1);
+            }
+            stringstream buffer;
+            buffer << file.rdbuf();
+            string file_content = buffer.str();
+            file.close();
+            cout << "File content size: " << file_content.size() << endl;
+            cout << "File content: " << file_content << endl;
+
+            string pull_response = to_string(file_size) + " " + file_content;  //the first part is the file size
+            cout << "Senfing Pull response: " << pull_response << endl;
+    
+            int bytes_written = write_all(new_sock, pull_response.c_str(), pull_response.size());  //write the response to the socket
+            if (bytes_written < 0) {
+                cout << "Error writing pull response to manager" << endl;
+                close(new_sock);
+                exit(1);
+            }
+        } else if (command == "PUSH") {
+            //read the path 
+            cout << "The command is: " << command << endl;
+
+            //read the path
+            string path;
+            int bytes_read_path = 0;
+            bytes_read_path = read_until_delim(new_sock, path, ' ');  //read until we find a space
+            if (bytes_read_path < 0) {
+                cout << "Error reading path from manager" << endl;
+                close(new_sock);
+                exit(1);
+            }
+            cout << "Path received: " << path << endl;
+
+            //read the chunk size 
+            string chunk_size_str;
+            int bytes_read_chunk_size = 0;
+            bytes_read_chunk_size = read_until_delim(new_sock, chunk_size_str, ' ');  //read until we find a space
+            if (bytes_read_chunk_size < 0) {
+                cout << "Error reading chunk size from manager" << endl;
+                close(new_sock);
+                exit(1);
+            }
+            cout << "Chunk size received: " << chunk_size_str << endl;
+            int chunk_size = atoi(chunk_size_str.c_str());
+            int fd = -1;
+            if (chunk_size == -1) {
+                fd = open(path.c_str(), O_CREAT | O_WRONLY, perm);
+                if (fd < 0) {
+                    cout << "Error opening file for writing: " << path << endl;
                     close(new_sock);
                     exit(1);
                 }
+                cout << "File opened for writing: " << path << endl;
             }
-
-        } else if(parts[0] == "PUSH") {  //to the target directory
-            cout << "Received FROM TJE MANAGER: " << command << endl;
-
-            string file_path = parts[1];
-            int chunk_size = atoi(parts[2].c_str());
-            string data = parts[3];
-
-            int fd;
-
-            if (chunk_size == -1) {
-                //open the file for writing and truncate
-                cout << "Opening file for writing and truncating: " << file_path << endl;
-                fd = open(file_path.c_str(), O_WRONLY | O_TRUNC, perm);
-                if (fd == -1) {
-                    perror("open file");
+            //i read the first push command 
+            //now i will read the file content in chunks until i receive a chunk size of 0 with PUSH commands
+            while (true) {
+                string command;
+                int bytes_read_command = read_until_delim(new_sock, command, ' ');  //read until we find a space
+                if (bytes_read_command < 4) {
+                    cout << "Error reading command from manager" << endl;
+                    close(new_sock);
                     exit(1);
                 }
-                //write the first chunk
-                if (write(fd, data.c_str(), data.length()) == -1) {
-                    perror("write file");
+                if (command != "PUSH") {
+                    cout << "Error: expected PUSH command, received: " << command << endl;
+                    close(new_sock);
                     exit(1);
                 }
-                cout << "First chunk written to file: " << file_path << endl;
-                close(fd);
-            } else if (chunk_size > 0) {
-                //open the file for writing and append
-                fd = open(file_path.c_str(), O_WRONLY | O_APPEND, perm);
-                if (fd == -1) {
-                    perror("open file");
+                cout << "Command received: " << command << endl;
+
+                //read the path 
+                string path;
+                int bytes_read_path = 0;
+                bytes_read_path = read_until_delim(new_sock, path, ' ');  //read until we find a space
+                if (bytes_read_path < 0) {
+                    cout << "Error reading path from manager" << endl;
+                    close(new_sock);
                     exit(1);
                 }
-                //write the chunk
-                if (write(fd, data.c_str(), data.length()) == -1) {
-                    perror("write file");
+                cout << "Path received: " << path << endl;
+
+                //read the chunk size 
+                string chunk_size_str;
+                int bytes_read_chunk_size = 0;
+                bytes_read_chunk_size = read_until_delim(new_sock, chunk_size_str, ' ');  //read until we find a space
+                if (bytes_read_chunk_size < 0) {
+                    cout << "Error reading chunk size from manager" << endl;
+                    close(new_sock);
                     exit(1);
                 }
-                close(fd);
-            } else if (chunk_size == 0) {
-                //close the file
-                //close(fd);
-                cout << "File transfer complete" << endl;
+                cout << "Chunk size received: " << chunk_size_str << endl;
+                int chunk_size = atoi(chunk_size_str.c_str());
+
+                if (chunk_size > 0) {
+                    //read chunk_size bytes from the socket
+                    char buffer_content[1025];  
+                    int bytes_read_content = read_num_bytes(new_sock, buffer_content, chunk_size);  //read the chunk size bytes from the socket
+                    if (bytes_read_content < 0) {
+                        cout << "Error reading file content from manager" << endl;
+                        close(new_sock);
+                        exit(1);
+                    } 
+
+                    //open the file for writing in append mode
+                    //int fd = open(path.c_str(), O_WRONLY | O_APPEND);
+                    if (fd < 0) {
+                        cout << "Error opening file for writing: " << path << endl;
+                        close(new_sock);
+                        exit(1);
+                    }
+                    cout << "File opened for writing: " << path << endl;
+                    //write the content to the file
+                    int bytes_written = write(fd, buffer_content, bytes_read_content);
+                    if (bytes_written < 0) {
+                        cout << "Error writing file content to file: " << path << endl;
+                        close(fd);
+                        close(new_sock);
+                        exit(1);
+                    }
+                    cout << "Wrote " << bytes_written << " bytes to file: " << path << endl;
+                    //close(fd);  //close the file descriptor
+                } else if (chunk_size == 0) {
+                    cout << "Received 0 chunk size, closing file: " << path << endl;
+                    if (fd >= 0) {
+                        close(fd);  //close the file descriptor
+                        fd = -1;  //reset the file descriptor
+                    } else {
+                        cout << "File descriptor is already closed or was never opened." << endl;
+                    }
+                    break;
+                }
+
             }
-            
-        } else {
-            cout << "Unknown command: " << command << endl;
+          
         }
-
         //close the connection
         close(new_sock);
     }
     close(sock);
     return 0;
-
 }
