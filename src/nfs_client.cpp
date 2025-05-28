@@ -218,7 +218,7 @@ int main(int argc, char *argv[]) {
             int chunk_size = atoi(chunk_size_str.c_str());
             int fd = -1;
             if (chunk_size == -1) {
-                fd = open(path.c_str(), O_CREAT | O_WRONLY, perm);
+                fd = open(path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, perm);
                 if (fd < 0) {
                     cout << "Error opening file for writing: " << path << endl;
                     close(new_sock);
@@ -309,7 +309,7 @@ int main(int argc, char *argv[]) {
           
         }
         //close the connection
-        close(new_sock);
+        //close(new_sock);
     }
     close(sock);
     return 0;

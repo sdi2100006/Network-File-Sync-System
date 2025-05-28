@@ -20,8 +20,11 @@
 #include <queue>
 #include <string.h>
 #include <arpa/inet.h>
+#include <fcntl.h>
 
 using namespace std;
+
+#define perm 0644
 
 typedef struct job_pool {
 	job_struct* jobs;       //maybe use a vector
@@ -37,6 +40,8 @@ pthread_mutex_t mtx;
 pthread_cond_t cond_nonempty;
 pthread_cond_t cond_nonfull;
 job_pool_struct pool;
+
+int manager_log_fd;
 
 void initialize(job_pool_struct *pool, int bufferSize) {
 	pool->start = 0;
@@ -162,6 +167,14 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
             place(&pool, job); //put jobs in the pool
             //printf("Producer added a job\n");
             cout << "Producer added a job" << endl;
+
+            //write to manager logfile
+            char log_message[1024];
+            snprintf(log_message, sizeof(log_message), "[%s] Added file: %s/%s@%s:%d -> %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port);
+            if (write(manager_log_fd, log_message, strlen(log_message)) == -1) {
+                perror("write manager log");
+                exit(1);
+            }
         }
 	}
     //signal no more jobs 
@@ -181,6 +194,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         //connect to source_host:source_port
         int sock_source;
         if ((sock_source = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+            strerror(errno);
             perror("socket creation");
             exit(1);
         }
@@ -217,7 +231,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
 
         //if the job is "." we have finished with the directory 
         if (job.filename == ".") {
-            cout << "Worker finished with directory" << endl;
+            //cout << "Worker finished with directory" << endl;
             //log message 
             //close(sock_source);
             //close(sock_target);
@@ -259,16 +273,6 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         }
         cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
 
-        /*int lentgh = push_command.length();
-        int sent = 0;
-        while (sent < lentgh) {
-            int bytes_written = write(sock_target, push_command.c_str() + sent, lentgh - sent);
-            if (bytes_written == -1) {
-                perror("write PUSH");
-                exit(1);
-            }
-            sent += bytes_written;
-        }*/
         cout << "Sent PUSH command with -1 to target" << endl;
         int total_read = 0;
         cout << "Reading file content in chunks from source" << endl;
@@ -304,49 +308,12 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         }
         cout << "Sent PUSH command to target to close the file: " << close_command << endl;
         cout << "Expected to write " << close_command.length() << " bytes, wrote " << bytes_written_close << " bytes" << endl;
+
+        //write to manager logfile
+        char log_message[1024];
+        ///snprintf
+
         //close the sockets
-
-
-
-        //send -1 to open the file in the target director
-        /*
-        string command;
-        command = "PUSH " + job.target_dir + "/" + job.filename + " " + "-1";
-        cout << "Sending PUSH COMMAND TO CLIENT: " << command << endl;
-        if (write(sock_target, command.c_str(), command.size()) == -1) {  
-            perror("write LIST");
-            exit(1);
-        }
-        //send the first part of the file
-        cout << "Sending first chunk of the file to target" << endl;
-
-        //read repeatedly until filesize bytes are read
-        while (total_bytes_read < filesize) {
-            char buffer[1024];
-            int bytes_read = read(sock_source, buffer, sizeof(buffer));
-            if (bytes_read == -1) {
-                perror("read file content");
-                exit(1);
-            }
-            buffer[bytes_read] = '\0'; //JUST TRYING
-
-            string command;
-            command = "PUSH " + job.target_dir + "/" + job.filename + " " + to_string(bytes_read) + " " + string(buffer, bytes_read);
-            cout << "Sending PUSH COMMAND TO CLIENT: " << command << endl;
-            if (write(sock_target, command.c_str(), command.size()) == -1) {  
-                perror("write LIST");
-                exit(1);
-            }
-            total_bytes_read += bytes_read;
-            //cout << "\nReICEIVED FROM THE SOURCE CLIENT " << buffer << endl;
-        }
-        command = "PUSH " + job.target_dir + "/" + job.filename + " " + "0" + ".";*/
-        /*char buffer[1024];
-        int bytes_read; 
-        int total_bytes_read = 0;
-        int file_size = get_file_size(job.source_dir + "/" + job.filename);*/
-
-
     }
 }
 
@@ -473,6 +440,11 @@ int main (int argc, char* argv[]) {
 
     //have to listen for inbound connections now 
 
+
+    //open managerlogfile with O_APPEND because it is atomic 
+    manager_log_fd = open(manager_logfile.c_str(), O_WRONLY | O_CREAT | O_APPEND, perm);
+    
+
     //init worker thread pool of worker_limit threads
     initialize(&pool, bufferSize);
     pthread_mutex_init(&mtx, 0);
@@ -483,7 +455,6 @@ int main (int argc, char* argv[]) {
     vector<pthread_t> workers(worker_limit);
     for (int i=0 ; i<worker_limit ; i++) {
         pthread_create(&workers[i], NULL, worker, NULL);
-        
         //printf("Worker thread %d created\n", i);
         cout << "Worker thread " << i << " created" << endl;
     }
