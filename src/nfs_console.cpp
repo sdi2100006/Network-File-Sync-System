@@ -121,7 +121,6 @@ int main(int argc, char *argv[]) {
 
         //read responses from manager
         while (true) {
-
             string response;
             int bytes_read = read_until_delim(sock, response, '\n');  //read until we find a newline
             if (bytes_read < 0) {
@@ -134,18 +133,41 @@ int main(int argc, char *argv[]) {
             //[2025-02-10 10:00:01] Added file: /dir1/file1@1.2.3.4:8080(4) -> /dir2/file1@4.5.6.7:8090
 
             vector<string> response_parts = split(response, ' ');
-            string path = response_parts[4];  
-            //dir1/file1 (0) @1.2.3.4:8080
-            vector<string> path_parts = split(path, '@');
-            string source_dir = path_parts[0];
-            vector<string> source_parts = split(path_parts[1], '/');
-            string file = source_parts[source_parts.size() - 1]; 
-            cout << "File: " << file << endl;
+            string path;
+            vector<string> path_parts;
+            string source_dir;
+            vector<string> source_parts;
+            string file;
 
+            if (response_parts.size() > 6) {
+                path = response_parts[4];  
+                cout << "Path: " << path << endl;
+                //dir1/file1 (0) @1.2.3.4:8080
+                path_parts = split(path, '@');
+                source_dir = path_parts[0];
+                cout << "Source Directory: " << source_dir << endl;
+                source_parts = split(path_parts[0], '/');
+                string file = source_parts[source_parts.size() - 1]; 
+                cout << "File: " << file << endl;
+
+            } else {
+                path = response_parts[5];
+                cout << "Path: " << path << endl;
+                //dir1/file1 (0) @1.2.3.4:8080
+                path_parts = split(path, '@');
+                source_dir = path_parts[0];
+                cout << "Source Directory: " << source_dir << endl;
+                source_parts = split(path_parts[0], '/');
+                string file = source_parts[source_parts.size() - 1]; 
+                cout << "File: " << file << endl;
+            }
             if (file == ".") {
-                cout << "No files to process" << endl;
+
+                cout << "done with files for this direcotry" << endl;
                 break;
             }
+            cout <<"naah wasnit it" << endl;
+
         }
     }
 

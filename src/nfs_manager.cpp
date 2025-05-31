@@ -34,16 +34,25 @@ typedef struct job_pool {
     int size;
 } job_pool_struct;
 
-int num_of_items = 25;
-
 pthread_mutex_t mtx;
 pthread_cond_t cond_nonempty;
 pthread_cond_t cond_nonfull;
 job_pool_struct pool;
 
+pthread_mutex_t mtx_deque;
+
+pthread_mutex_t mtx_console;
+
+pthread_mutex_t mtx_shut;
+
 int manager_log_fd;
 
 int console_sock, new_sock;
+
+bool shut = false;
+
+deque<config_entries_struct> config_entries_queue;
+
 
 
 void initialize(job_pool_struct *pool, int bufferSize) {
@@ -57,10 +66,19 @@ void initialize(job_pool_struct *pool, int bufferSize) {
 void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
 	pthread_mutex_lock(&mtx);
 	while (pool->count >= pool->size) {
-		//printf(">> Found Buffer Full \n");
+        pthread_mutex_lock(&mtx_shut);
+        bool tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);
         cout << "Found Buffer Full" << endl;
 		pthread_cond_wait(&cond_nonfull, &mtx);
-		}
+        pthread_mutex_lock(&mtx_shut);
+        tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);
+        if (tmp_shut == true) {  //if shut is true, we exit the loop
+            pthread_mutex_unlock(&mtx);
+            return;  //no more jobs to place
+        }
+	}
 	pool->end = (pool->end + 1) % pool->size;
 	pool->jobs[pool->end] = job;
 	pool->count++;
@@ -71,9 +89,19 @@ void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
 int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool into the *job variable
 	pthread_mutex_lock(&mtx);
 	while (pool->count <= 0) {  //empty pool
-		//printf(">> Found Buffer Empty \n");
+        pthread_mutex_lock(&mtx_shut);
+        bool tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);
         cout << "Found Buffer Empty" << endl;
 		pthread_cond_wait(&cond_nonempty, &mtx);    //wait for the producer to put a job (check if the producer has more jobs to produce)
+        pthread_mutex_lock(&mtx_shut);
+        tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);
+        if (tmp_shut == true) {  //if shut is true, we exit the loop
+            pthread_mutex_unlock(&mtx);
+            return 0;  //no more jobs to obtain
+        }
+        pthread_mutex_unlock(&mtx_shut);
 	}
 	*job = pool->jobs[pool->start]; //get the job from the pool
 	pool->start = (pool->start + 1) % pool->size;
@@ -83,18 +111,26 @@ int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool i
 	return 1;
 }
 
-void * producer(void * ptr) {    //if there are jobs it puts them in the pool in order to get them fullfiled 
-    queue<config_entries_struct> *config_queue = (queue<config_entries_struct>*) ptr;
-	while (true) {    //while config queue is not empty 
+void * producer(void *argp) {    //if there are jobs it puts them in the pool in order to get them fullfiled 
+	
+    while (true) {   
+        pthread_mutex_lock(&mtx_shut);
+        bool tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);    
 
-        if(config_queue->empty()) {
+        if (tmp_shut == true) {
+            break;
+        }
+        if(config_entries_queue.empty()) {
             continue;
         }
 
         //get an item from the config_queue
         config_entries_struct config_entry;
-        config_entry = config_queue->front();
-        config_queue->pop();
+        pthread_mutex_lock(&mtx_deque);
+        config_entry = config_entries_queue.front();
+        config_entries_queue.pop_front();
+        pthread_mutex_unlock(&mtx_deque);
         //connect to source_host:source_port
         int sock;
         if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
@@ -111,27 +147,17 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
         if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
             perror("connect");
         }
-        //printf ( "Producer Connecting to %s port %d \n" , config_entry.source_host.c_str(), config_entry.source_port);
-        cout << "Producer connecting to " << config_entry.source_host <<  " port " << config_entry.source_port << endl;
 
-        //send LIST
+        //send LIST"
         char msg[256];
         snprintf(msg, sizeof(msg),"LIST %s\n", config_entry.source_dir.c_str());
-        cout << "SENDING: " << msg << endl;
+        //cout << "SENDING : " << msg << "to socket: " << sock << endl;
         int bytes_sent = write_all(sock, msg, strlen(msg));  //write the msg to the socket
         if (bytes_sent == -1) {
             perror("write LIST");
             exit(1);
         }
-        //printf("Sending: %s\n", msg);
-        /*if (write(sock, msg, strlen(msg)) == -1) {  //write the msg to the socket 
-            perror("write LIST");
-            exit(1);
-        }*/
-        //wait to receive files
-
-        //read until we receive .\n
-        //printf("Waiting for files list\n");
+        //receiving the response for the LIST command
         string files_list;
         while (true) {
             char buffer[256];
@@ -147,17 +173,13 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
                 break;
             }
         }
-
+        //cout << "Received: " << files_list << endl;
         vector<string> files;
         istringstream iss(files_list);
         string file;
         while (getline(iss, file)) {
             files.push_back(file);
         }
-        for (int i = 0; i < files.size(); i++) {
-            cout << "File: " << files[i] << endl;
-        }
-
         for (int i = 0; i < files.size(); i++) {
             //make a job
             job_struct job;
@@ -173,44 +195,59 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
             job.from_console = config_entry.from_console; 
 
             //place the job in the pool if the pool is not full else wait on condition variable
-            //lock the mutex
             place(&pool, job); //put jobs in the pool
-            //printf("Producer added a job\n");
-            cout << "Producer added a job" << endl;
-
+            //cout << "Producer added a job" << endl;
             //write to manager logfile
             char log_message[1024];
             snprintf(log_message, sizeof(log_message), "[%s] Added file: %s/%s@%s:%d -> %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port);
+            cout << log_message; //print to console
             if (write(manager_log_fd, log_message, strlen(log_message)) == -1) {
                 perror("write manager log");
                 exit(1);
             }
-
-            //send message to the console
+            //send message to the console if it was from a console add command
             if (job.from_console == true) {
+                pthread_mutex_lock(&mtx_console);
                 int bytes_written = write_all(new_sock, log_message, strlen(log_message));
                 if (bytes_written == -1) {
                     perror("write console log");
                     exit(1);
                 }
+                pthread_mutex_unlock(&mtx_console);
             }
         }
+        close(sock);
 	}
+    cout << "Producer shutting down" << endl;
     //signal no more jobs 
     pthread_mutex_lock(&mtx);
-    //num_of_items = 0;
     pthread_cond_broadcast(&cond_nonempty);
     pthread_mutex_unlock(&mtx);
-	pthread_exit(0);
+	pthread_exit(NULL);
 }
 
 void * worker(void *argp) {   //get jobs from the pool and fullfil them 
     while (true) {
+        pthread_mutex_lock(&mtx_shut);
+        bool tmp_shut = shut;
+        pthread_mutex_unlock(&mtx_shut);
+
+        if (tmp_shut == true) {
+            break;
+        }
         //grab a job from the pool
         job_struct job;
         obtain(&pool, &job); //get a job from the pool. if there are none it blocks and waits for a job to be added
-        cout << "worker got a job" << endl;
-        //connect to source_host:source_port
+        if (tmp_shut == true) {
+
+            break;  //if shut is true, we exit the loop
+        }
+        sleep(15); //sleep for 15 seconds to simulate work
+        //if the job is "." skip 
+        if (job.filename == ".") {
+            continue;
+        }
+
         int sock_source;
         if ((sock_source = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
             strerror(errno);
@@ -228,7 +265,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             perror("worker connect");
         }
         //printf ( "Worker Connecting to %s port %d \n" , job.source_host.c_str(), job.source_port);
-        //cout << "Worker connecting to " << job.source_host <<  " port " << job.source_port << endl;
+        //cout << "Worker connecting to source client " << job.source_host <<  " port " << job.source_port << endl;
 
         //connect to target_host:target_port
         int sock_target;
@@ -246,31 +283,22 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         if (connect(sock_target, (struct sockaddr*)&server_target, sizeof(server_target)) < 0) {
             perror("connect");
         }
-        //printf ( "Worker Connecting to %s port %d \n" , job.target_host.c_str(), job.target_port);
+        //cout << "Worker connecting to target client " << job.target_host <<  " port " << job.target_port << endl;
 
-        //if the job is "." we have finished with the directory 
-        if (job.filename == ".") {
-            //cout << "Worker finished with directory" << endl;
-            //log message 
-            //close(sock_source);
-            //close(sock_target);
-            continue;
-        }
         //send pull to client t pull data from source 
-        cout << "MAnager sending PULL to client" << endl;
         char msg[256];
         snprintf(msg, sizeof(msg),"PULL %s/%s\n", job.source_dir.c_str(), job.filename.c_str());
-        //printf("Sending: %s\n", msg);
-        cout << "SENDING: " << msg << endl;
+        //
+        //cout << "SENDING: " << msg << endl;
         int bytes_written = write_all(sock_source, msg, strlen(msg));  //write the msg to the socket
         if (bytes_written == -1) {
             perror("write PULL");
             exit(1);
         }
-        cout <<"Expected to write " << strlen(msg) << " bytes, wrote " << bytes_written << " bytes" << endl;
-        //read the chunk the client sent
-        cout << "Waiting for response from the pull request" << endl;
+        //cout <<"Expected to write " << strlen(msg) << " bytes, wrote " << bytes_written << " bytes" << endl;
 
+        //read the chunk the client sent
+        //cout << "Waiting for response from the pull request" << endl;
         string file_size_str;
         int bytes_read = 0;
         bytes_read = read_until_delim(sock_source, file_size_str, ' ');  //read until we find a space
@@ -278,26 +306,26 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             perror("read file size");
             exit(1);
         }
-        cout << "Received file size: " << file_size_str << endl;
+        //cout << "Received file size: " << file_size_str << endl;
         int file_size = atoi(file_size_str.c_str());
-
 
         int total_bytes_pulled = 0;
         int total_bytes_pushed = 0;
 
         //send a PUSH to the target to create nd open the file
-        cout << "Sending PUSH to target to create and open the file" << endl;
+        //cout << "Sending PUSH to target to create and open the file" << endl;
         string push_command = "PUSH " + job.target_dir + "/" + job.filename + " " + "-1 ";
         int bytes_written_push = write_all(sock_target, push_command.c_str(), push_command.length());
         if (bytes_written_push == -1) {
             perror("write PUSH");
             exit(1);
         }
-        cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
+        //cout << "SENT " << push_command << endl;
+        //cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
 
-        cout << "Sent PUSH command with -1 to target" << endl;
+        //cout << "Sent PUSH command with -1 to target" << endl;
         int total_read = 0;
-        cout << "Reading file content in chunks from source" << endl;
+        //cout << "Reading file content in chunks from source" << endl;
         while (total_read < file_size) {
             int tmp_bytes_read = 0;
             char tmp_file_content[1024];
@@ -310,18 +338,19 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             total_read += tmp_bytes_read;
             tmp_file_content[tmp_bytes_read] = '\0';
 
-            cout << "Read " << tmp_bytes_read << " bytes from source" << endl;
-            cout << "File content in this chunk: " << tmp_file_content << endl;
+            //cout << "Read " << tmp_bytes_read << " bytes from source" << endl;
+            //cout << "File content in this chunk: " << tmp_file_content << endl;
             //send a PULL with what you read to the target
             string push_command = "PUSH " + job.target_dir + "/" + job.filename + " " + to_string(tmp_bytes_read) + " " + tmp_file_content;
             int bytes_written_push = write_all(sock_target, push_command.c_str(), push_command.length());
-            cout << "Sent PUSH command to target: " << push_command << endl;
             if (bytes_written_push == -1) {
                 perror("write PUSH");
                 exit(1);
             }
+            //cout << "SENT " << push_command << endl;
+
             total_bytes_pushed += tmp_bytes_read;
-            cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
+            //cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
         }
 
         //send a PUSH with 0 to the target to close the file
@@ -331,8 +360,9 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             perror("write PUSH close");
             exit(1);
         }
-        cout << "Sent PUSH command to target to close the file: " << close_command << endl;
-        cout << "Expected to write " << close_command.length() << " bytes, wrote " << bytes_written_close << " bytes" << endl;
+        //cout << "SENT " << close_command << endl;
+        //cout << "Sent PUSH command to target to close the file: " << close_command << endl;
+        //cout << "Expected to write " << close_command.length() << " bytes, wrote " << bytes_written_close << " bytes" << endl;
 
         //LOG PULL and PUSH
         char log_pull_message[1024];
@@ -349,28 +379,19 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             exit(1);
         }
         //close the sockets
-        //close(sock_source);
+        //cout << "closing the socket with source: " << sock_source << endl;
+        close(sock_source);
+        close(sock_target);
     }
-}
-
-
-void printSyncInfoMemStore(unordered_map<string, sync_info_struct>& store) {
-    cout << "in" << endl;
-    for (auto& pair : store) {
-        cout << "Key: " << pair.first << endl;
-        cout << "Source Dir: " << pair.second.source_dir << endl;
-        cout << "Source Host: " << pair.second.source_host << endl;
-        cout << "Source Port: " << pair.second.source_port << endl;
-        cout << "Target Dir: " << pair.second.target_dir << endl;
-        cout << "Target Host: " << pair.second.target_host << endl;
-        cout << "Target Port: " << pair.second.target_port << endl;
-        cout << "Status: " << pair.second.status << endl;
-        cout << "Error Count: " << pair.second.error_count << endl;
-        cout << "-----------------------------" << endl;
-    }
+    //signal no more jobs
+    pthread_exit(NULL);
 }
 
 int main (int argc, char* argv[]) {
+    //initialize mutexes
+    pthread_mutex_init(&mtx_deque, 0);
+    pthread_mutex_init(&mtx_console, 0);
+    pthread_mutex_init(&mtx_shut, 0);
 
     //parse commandline args
     string manager_logfile, config_file;
@@ -401,8 +422,6 @@ int main (int argc, char* argv[]) {
 
     //read config file 
     unordered_map<string, sync_info_struct> sync_info_mem_store;
-    vector<config_entries_struct> config_entries;
-    deque<config_entries_struct> config_entries_queue;
 
     ifstream configFile(config_file);
     if (!configFile) {
@@ -455,12 +474,7 @@ int main (int argc, char* argv[]) {
 
         config_entry.from_console = false; 
 
-        config_entries.push_back(config_entry);
-        config_entries_queue.push_front(config_entry);
-    }
-    for (const auto& pair : config_entries) {
-        std::cout << "SOURCE: " << pair.source_dir << "@" << pair.source_host << ":" << pair.source_port << "\n";
-        std::cout << "TARGET: " << pair.target_dir << "@" << pair.target_host << ":" << pair.target_port << "\n";
+        config_entries_queue.push_back(config_entry);
     }
 
     //open managerlogfile with O_APPEND because it is atomic 
@@ -482,9 +496,7 @@ int main (int argc, char* argv[]) {
         perror("listen");
         exit(1);
     }
-    cout << "Listening for connections on port " << port_number << endl;
-
-    
+    //cout << "Listening for connections from the console on port " << port_number << endl;
     //init worker thread pool of worker_limit threads
     initialize(&pool, bufferSize);
     pthread_mutex_init(&mtx, 0);
@@ -500,23 +512,23 @@ int main (int argc, char* argv[]) {
     pthread_t prodcuer_thread;
     pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
 
-
-    //main server loop for accepting connectins from nfs_console - commands
-
-        //accept a connection
-        struct sockaddr_in client;
-        socklen_t client_len = sizeof(client);
-        new_sock = accept(console_sock, (struct sockaddr *)&client, &client_len);
+    //accept a connection
+    struct sockaddr_in client;
+    socklen_t client_len = sizeof(client);
+    new_sock = accept(console_sock, (struct sockaddr *)&client, &client_len);
         if (new_sock < 0) {
-            perror("accept");
-            exit(1);
-        }
-        cout << "Accepted connection from console" << endl;
-        while(true){
+        perror("accept");
+        exit(1);
+    }
+    //cout << "Accepted connection from console" << endl;
+
+    //main server loop for receiving commands
+    while(true){
         //read commnd from socket
         string command;
-        read_until_delim(new_sock, command, '\n');  //read command
-        cout << "Command received: " << command << endl;
+        //cout << "Waiting for command from console..." << endl;
+        read_until_delim(new_sock, command, '\n');  //blocks until a command is received
+        //cout << "Command received: " << command << endl;
         vector<string> command_parts = split(command, ' ');
 
         if (command_parts[0] == "add") {
@@ -546,23 +558,91 @@ int main (int argc, char* argv[]) {
             config_entry.target_port = atoi(target_port.c_str());
             config_entry.target_host = target_host;
 
+            //check if there is in the queue
+            pthread_mutex_lock(&mtx);
+            int pos = pool.start;
+            bool found = false;
+            for (int i=0 ; i<pool.count ; i++) {
+                job_struct job = pool.jobs[pos];
+                if ((job.source_dir == source_dir && job.target_dir == target_dir) && (job.source_host == source_host && job.target_host == target_host) && (job.source_port == atoi(source_port.c_str()) && job.target_port == atoi(target_port.c_str()))) {
+                    found = true;
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "[%s] Already in queue: %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port);
+                    cout << msg;
+                    
+                    //send to console 
+                    pthread_mutex_lock(&mtx_console);
+                    cout << "Sending to console: " << msg << endl;
+                    int bytes_written = write_all(new_sock, msg, strlen(msg));
+                    if (bytes_written == -1) {
+                        perror("write console log");
+                        exit(1);
+                    }
+                    pthread_mutex_unlock(&mtx_console);
+                }
+                pos = (pos + 1) % pool.size; // wrap around
+            }
+            pthread_mutex_unlock(&mtx);
+            char msg[256];
+            if (found == true) {
+                snprintf(msg, sizeof(msg), "g g g g g g/.@g\n");
+                int bytes_written = write_all(new_sock, msg, strlen(msg));
+                if (bytes_written == -1) {
+                    perror("write console log");
+                    exit(1);
+                }
+                continue; 
+            }
+
             config_entry.from_console = true; 
 
             //add to queue for the producer thread to take
+            pthread_mutex_lock(&mtx_deque);
             config_entries_queue.push_front(config_entry);
+            pthread_mutex_unlock(&mtx_deque);
 
         } else if (command_parts[0] == "cancel") {
 
         } else if (command_parts[0] == "shutdown") {
+            cout << get_current_time() << " Shuting down manager... "<< endl;
+            pthread_mutex_lock(&mtx_shut);
+            shut = true;
+            pthread_mutex_unlock(&mtx_shut);
 
+            pthread_mutex_lock(&mtx);
+            pthread_cond_broadcast(&cond_nonempty); //signal all worker threads to wake up and exit
+            pthread_cond_broadcast(&cond_nonfull); //signal the producer thread to wake up and exit
+            pthread_mutex_unlock(&mtx);
+
+            break;
         } else {
             cout << "Unknown command: " << command << endl;
             exit(1);
         }
 
-       
 
     }
+
+    //wait for producer and worker threads to finish
+    cout << "Waiting for producer thread to finish..." << endl;
+    pthread_join(prodcuer_thread, NULL);
+    cout << "Done waiting for producer thread." << endl;
+    cout << "Waiting for worker threads to finish..." << endl;
+
+    for (int i = 0; i < worker_limit; i++) {
+        pthread_join(workers[i], NULL); 
+    }
+
+    //close the sockets
+    close(console_sock);
+    close(new_sock);
+    close(manager_log_fd);
+    cout << "Manager shut complete." << endl;
+    pthread_mutex_destroy(&mtx);
+    pthread_mutex_destroy(&mtx_deque);
+    pthread_mutex_destroy(&mtx_console);
+    pthread_cond_destroy(&cond_nonempty);
+    pthread_cond_destroy(&cond_nonfull);       
 
 
 

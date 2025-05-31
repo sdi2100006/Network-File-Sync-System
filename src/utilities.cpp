@@ -64,9 +64,9 @@ int read_until_delim(int socket_fd, string& buffer, char delim) {   //reads one 
     char ch;
     int total_read = 0;
     while (true) {
-        cout << "DEBUG: Waiting to read a char..." << endl; // Debugging line
+        //cout << "DEBUG: Waiting to read a char..." << endl; // Debugging line
         int bytes_read = read(socket_fd, &ch, 1);
-        cout << "DEBUG: Read char: " << ch << endl; // Debugging line
+        //cout << "DEBUG: Read char: " << ch << endl; // Debugging line
         if (bytes_read < 0) {
             perror("read");
             return -1;

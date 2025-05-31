@@ -32,7 +32,7 @@ vector<char*> parse_directory(const char dirname[]) {
     DIR *dir_ptr;
     struct dirent *direntp;
     vector<char*> files;
-    cout << "Parsing directory: " << dirname << endl;
+    //cout << "Parsing directory: " << dirname << endl;
     if( (dir_ptr = opendir(dirname) ) == NULL ) {
         perror("opendir");
     } else {
@@ -67,8 +67,8 @@ int main(int argc, char *argv[]) {
     }
 
     //create socket for receiving connections from nfs_manager
-    int sock;
-    if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+    int listening_sock;
+    if ((listening_sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
         perror("socket creation");
         exit(1);
     }
@@ -77,44 +77,36 @@ int main(int argc, char *argv[]) {
     server.sin_addr.s_addr = htonl(INADDR_ANY);
     server.sin_port = htons(port_number);
     //bind
-    if (bind(sock, (struct sockaddr *)&server, sizeof(server)) < 0) {
+    if (bind(listening_sock, (struct sockaddr *)&server, sizeof(server)) < 0) {
         perror("bind");
         exit(1);
     }
     //listen    
-    if (listen(sock, 5) < 0) {
+    if (listen(listening_sock, 5) < 0) {
         perror("listen");
         exit(1);
     }
-    cout << "Listening for connections on port " << port_number << endl;
+    cout << "Listening for connections from manager on port " << port_number << endl;
 
-    /*
-    loop{
-        accept 
-        close
-    }*/
     while (1) {
         struct sockaddr_in client;
         socklen_t client_len = sizeof(client);
         cout << "Waiting for connection from manager..." << endl;
-        int new_sock = accept(sock, (struct sockaddr *)&client, &client_len);
-
+        int new_sock = accept(listening_sock, (struct sockaddr *)&client, &client_len);
 
         if (new_sock < 0) {
             perror("accept");
             exit(1);
         }
-        cout << "Accepted connection from client" << endl;
-        cout << "Client IP: " << inet_ntoa(client.sin_addr) << ", Port: " << ntohs(client.sin_port) << endl;
+        cout << "Accepted connection from manager on socket: "<< new_sock << endl;
 
         //read the command from the socket
         string command;
         command.clear();
-        cout << "Waiting for command from manager" << endl;
+        cout << "Waiting for command from manager..." << endl;
         int bytes_read_command = 0;
         //read the command from the socket
         bytes_read_command = read_until_delim(new_sock, command, ' ');  //read until we find a space
-        cout << "hwllo" << endl;
         if (bytes_read_command < 4) {
             cout << "Error reading command from manager" << endl;
             close(new_sock);
@@ -132,7 +124,7 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            cout << "Path received: " << path << endl;
+            //cout << "Path received: " << path << endl;
 
             //parse the directory and return the file names
             vector<char*> files = parse_directory(path.c_str());
@@ -142,7 +134,7 @@ int main(int argc, char *argv[]) {
                 files_list += string(files[i]) + "\n";  //add a newline after each file name
             }
             files_list += ".\n";  //add a .\n at the end to indicate the end of the list
-            cout << "Files list: " << files_list << endl;
+            //cout << "Files list: " << files_list << endl;
 
             //send it back to the manager
             int bytes_written = write_all(new_sock, files_list.c_str(), files_list.size());
@@ -151,6 +143,7 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
+            //cout << "SENT " << files_list << endl;
 
         } else if (command == "PULL") {
             //read the path in a loop until we find a newline
@@ -162,7 +155,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            cout << "Path received: " << path << endl;
 
             //get the file size
             int file_size = get_file_size(path);
@@ -171,7 +163,7 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            cout << "File size: " << file_size << endl;
+            //cout << "File size: " << file_size << endl;
             //get the file content
             ifstream file(path);
             if (!file) {
@@ -183,11 +175,10 @@ int main(int argc, char *argv[]) {
             buffer << file.rdbuf();
             string file_content = buffer.str();
             file.close();
-            cout << "File content size: " << file_content.size() << endl;
-            cout << "File content: " << file_content << endl;
+            //cout << "File content size: " << file_content.size() << endl;
+            //cout << "File content: " << file_content << endl;
 
             string pull_response = to_string(file_size) + " " + file_content;  //the first part is the file size
-            cout << "Senfing Pull response: " << pull_response << endl;
     
             int bytes_written = write_all(new_sock, pull_response.c_str(), pull_response.size());  //write the response to the socket
             if (bytes_written < 0) {
@@ -195,10 +186,9 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-        } else if (command == "PUSH") {
-            //read the path 
-            cout << "The command is: " << command << endl;
 
+            //cout << "SENT " << pull_response << endl;
+        } else if (command == "PUSH") {
             //read the path
             string path;
             int bytes_read_path = 0;
@@ -208,7 +198,7 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            cout << "Path received: " << path << endl;
+            //cout << "Path received: " << path << endl;
 
             //read the chunk size 
             string chunk_size_str;
@@ -219,7 +209,7 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            cout << "Chunk size received: " << chunk_size_str << endl;
+            //cout << "Chunk size received: " << chunk_size_str << endl;
             int chunk_size = atoi(chunk_size_str.c_str());
             int fd = -1;
             if (chunk_size == -1) {
@@ -246,7 +236,7 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                cout << "Command received: " << command << endl;
+                //cout << "Command received: " << command << endl;
 
                 //read the path 
                 string path;
@@ -257,7 +247,7 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                cout << "Path received: " << path << endl;
+                //cout << "Path received: " << path << endl;
 
                 //read the chunk size 
                 string chunk_size_str;
@@ -268,7 +258,7 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                cout << "Chunk size received: " << chunk_size_str << endl;
+                //cout << "Chunk size received: " << chunk_size_str << endl;
                 int chunk_size = atoi(chunk_size_str.c_str());
 
                 if (chunk_size > 0) {
@@ -288,7 +278,7 @@ int main(int argc, char *argv[]) {
                         close(new_sock);
                         exit(1);
                     }
-                    cout << "File opened for writing: " << path << endl;
+                    //cout << "File opened for writing: " << path << endl;
                     //write the content to the file
                     int bytes_written = write(fd, buffer_content, bytes_read_content);
                     if (bytes_written < 0) {
@@ -297,7 +287,7 @@ int main(int argc, char *argv[]) {
                         close(new_sock);
                         exit(1);
                     }
-                    cout << "Wrote " << bytes_written << " bytes to file: " << path << endl;
+                    //cout << "Wrote " << bytes_written << " bytes to file: " << path << endl;
                     //close(fd);  //close the file descriptor
                 } else if (chunk_size == 0) {
                     cout << "Received 0 chunk size, closing file: " << path << endl;
@@ -305,7 +295,7 @@ int main(int argc, char *argv[]) {
                         close(fd);  //close the file descriptor
                         fd = -1;  //reset the file descriptor
                     } else {
-                        cout << "File descriptor is already closed or was never opened." << endl;
+                        //cout << "File descriptor is already closed or was never opened." << endl;
                     }
                     break;
                 }
@@ -314,8 +304,9 @@ int main(int argc, char *argv[]) {
           
         }
         //close the connection
+        cout << "Closing connection with manager: " << new_sock << endl;
         close(new_sock);
     }
-    close(sock);
+    close(listening_sock);
     return 0;
 }
