@@ -96,12 +96,16 @@ int main(int argc, char *argv[]) {
     while (1) {
         struct sockaddr_in client;
         socklen_t client_len = sizeof(client);
+        cout << "Waiting for connection from manager..." << endl;
         int new_sock = accept(sock, (struct sockaddr *)&client, &client_len);
+
+
         if (new_sock < 0) {
             perror("accept");
             exit(1);
         }
         cout << "Accepted connection from client" << endl;
+        cout << "Client IP: " << inet_ntoa(client.sin_addr) << ", Port: " << ntohs(client.sin_port) << endl;
 
         //read the command from the socket
         string command;
@@ -110,6 +114,7 @@ int main(int argc, char *argv[]) {
         int bytes_read_command = 0;
         //read the command from the socket
         bytes_read_command = read_until_delim(new_sock, command, ' ');  //read until we find a space
+        cout << "hwllo" << endl;
         if (bytes_read_command < 4) {
             cout << "Error reading command from manager" << endl;
             close(new_sock);
@@ -309,7 +314,7 @@ int main(int argc, char *argv[]) {
           
         }
         //close the connection
-        //close(new_sock);
+        close(new_sock);
     }
     close(sock);
     return 0;

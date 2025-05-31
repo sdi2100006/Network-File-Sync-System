@@ -43,6 +43,9 @@ job_pool_struct pool;
 
 int manager_log_fd;
 
+int console_sock, new_sock;
+
+
 void initialize(job_pool_struct *pool, int bufferSize) {
 	pool->start = 0;
 	pool->end = -1;
@@ -82,7 +85,12 @@ int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool i
 
 void * producer(void * ptr) {    //if there are jobs it puts them in the pool in order to get them fullfiled 
     queue<config_entries_struct> *config_queue = (queue<config_entries_struct>*) ptr;
-	while (!config_queue->empty()) {    //while config queue is not empty 
+	while (true) {    //while config queue is not empty 
+
+        if(config_queue->empty()) {
+            continue;
+        }
+
         //get an item from the config_queue
         config_entries_struct config_entry;
         config_entry = config_queue->front();
@@ -162,6 +170,8 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
             job.target_dir = config_entry.target_dir;
             job.filename = files[i];
 
+            job.from_console = config_entry.from_console; 
+
             //place the job in the pool if the pool is not full else wait on condition variable
             //lock the mutex
             place(&pool, job); //put jobs in the pool
@@ -174,6 +184,15 @@ void * producer(void * ptr) {    //if there are jobs it puts them in the pool in
             if (write(manager_log_fd, log_message, strlen(log_message)) == -1) {
                 perror("write manager log");
                 exit(1);
+            }
+
+            //send message to the console
+            if (job.from_console == true) {
+                int bytes_written = write_all(new_sock, log_message, strlen(log_message));
+                if (bytes_written == -1) {
+                    perror("write console log");
+                    exit(1);
+                }
             }
         }
 	}
@@ -243,7 +262,6 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         snprintf(msg, sizeof(msg),"PULL %s/%s\n", job.source_dir.c_str(), job.filename.c_str());
         //printf("Sending: %s\n", msg);
         cout << "SENDING: " << msg << endl;
-
         int bytes_written = write_all(sock_source, msg, strlen(msg));  //write the msg to the socket
         if (bytes_written == -1) {
             perror("write PULL");
@@ -262,6 +280,10 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         }
         cout << "Received file size: " << file_size_str << endl;
         int file_size = atoi(file_size_str.c_str());
+
+
+        int total_bytes_pulled = 0;
+        int total_bytes_pushed = 0;
 
         //send a PUSH to the target to create nd open the file
         cout << "Sending PUSH to target to create and open the file" << endl;
@@ -284,6 +306,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
                 perror("read file content");
                 exit(1);
             }
+            total_bytes_pulled += tmp_bytes_read;
             total_read += tmp_bytes_read;
             tmp_file_content[tmp_bytes_read] = '\0';
 
@@ -297,8 +320,10 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
                 perror("write PUSH");
                 exit(1);
             }
+            total_bytes_pushed += tmp_bytes_read;
             cout << "Expected to write " << push_command.length() << " bytes, wrote " << bytes_written_push << " bytes" << endl;
         }
+
         //send a PUSH with 0 to the target to close the file
         string close_command = "PUSH " + job.target_dir + "/" + job.filename + " 0 ";
         int bytes_written_close = write_all(sock_target, close_command.c_str(), close_command.length());
@@ -309,11 +334,22 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         cout << "Sent PUSH command to target to close the file: " << close_command << endl;
         cout << "Expected to write " << close_command.length() << " bytes, wrote " << bytes_written_close << " bytes" << endl;
 
-        //write to manager logfile
-        char log_message[1024];
-        ///snprintf
+        //LOG PULL and PUSH
+        char log_pull_message[1024];
+        snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [SUCCESS] [%d bytes pulled]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), total_bytes_pulled);
 
+        if (write(manager_log_fd, log_pull_message, strlen(log_pull_message)) == -1) {
+            perror("write manager log pull");
+            exit(1);
+        }
+        char log_push_message[1024];
+        snprintf(log_push_message, sizeof(log_push_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PUSH] [SUCCESS] [%d bytes pushed]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), total_bytes_pushed);
+        if (write(manager_log_fd, log_push_message, strlen(log_push_message)) == -1) {
+            perror("write manager log push");
+            exit(1);
+        }
         //close the sockets
+        //close(sock_source);
     }
 }
 
@@ -366,7 +402,7 @@ int main (int argc, char* argv[]) {
     //read config file 
     unordered_map<string, sync_info_struct> sync_info_mem_store;
     vector<config_entries_struct> config_entries;
-    queue<config_entries_struct> config_entries_queue;
+    deque<config_entries_struct> config_entries_queue;
 
     ifstream configFile(config_file);
     if (!configFile) {
@@ -417,17 +453,21 @@ int main (int argc, char* argv[]) {
         config_entry.target_port = atoi(target_port.c_str());
         config_entry.target_host = target_host;
 
+        config_entry.from_console = false; 
+
         config_entries.push_back(config_entry);
-        config_entries_queue.push(config_entry);
+        config_entries_queue.push_front(config_entry);
     }
     for (const auto& pair : config_entries) {
         std::cout << "SOURCE: " << pair.source_dir << "@" << pair.source_host << ":" << pair.source_port << "\n";
         std::cout << "TARGET: " << pair.target_dir << "@" << pair.target_host << ":" << pair.target_port << "\n";
     }
 
-    //create socket for receiving messages from nfs_console
-    int sock;
-    if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+    //open managerlogfile with O_APPEND because it is atomic 
+    manager_log_fd = open(manager_logfile.c_str(), O_WRONLY | O_CREAT | O_APPEND, perm);
+
+    //create socket for receiving messages from nfs_console. Its GLOBAL because producer needs to access it 
+    if ((console_sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
         perror("socket creation");
         exit(1);
     }
@@ -435,16 +475,16 @@ int main (int argc, char* argv[]) {
     server.sin_family = AF_INET;
     server.sin_addr.s_addr = htonl(INADDR_ANY);
     server.sin_port = htons(port_number);
-    //bind
-    bind(sock, (struct sockaddr *)&server, sizeof(server));
-
-    //have to listen for inbound connections now 
-
-
-    //open managerlogfile with O_APPEND because it is atomic 
-    manager_log_fd = open(manager_logfile.c_str(), O_WRONLY | O_CREAT | O_APPEND, perm);
     
+    bind(console_sock, (struct sockaddr *)&server, sizeof(server));
+    //listen for connections 
+    if (listen(console_sock, 5) < 0) {
+        perror("listen");
+        exit(1);
+    }
+    cout << "Listening for connections on port " << port_number << endl;
 
+    
     //init worker thread pool of worker_limit threads
     initialize(&pool, bufferSize);
     pthread_mutex_init(&mtx, 0);
@@ -455,21 +495,75 @@ int main (int argc, char* argv[]) {
     vector<pthread_t> workers(worker_limit);
     for (int i=0 ; i<worker_limit ; i++) {
         pthread_create(&workers[i], NULL, worker, NULL);
-        //printf("Worker thread %d created\n", i);
-        cout << "Worker thread " << i << " created" << endl;
     }
     //start producer thread
-    cout << "Starting producer thread" << endl;
     pthread_t prodcuer_thread;
     pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
 
 
-    while (true) {
+    //main server loop for accepting connectins from nfs_console - commands
+
+        //accept a connection
+        struct sockaddr_in client;
+        socklen_t client_len = sizeof(client);
+        new_sock = accept(console_sock, (struct sockaddr *)&client, &client_len);
+        if (new_sock < 0) {
+            perror("accept");
+            exit(1);
+        }
+        cout << "Accepted connection from console" << endl;
+        while(true){
+        //read commnd from socket
+        string command;
+        read_until_delim(new_sock, command, '\n');  //read command
+        cout << "Command received: " << command << endl;
+        vector<string> command_parts = split(command, ' ');
+
+        if (command_parts[0] == "add") {
+            //command format: add source_dir@source_host:source_port target_dir@target_host:target_port
+            //get the source_dir
+            vector<string> parts = split(command_parts[1], '@');
+            string source_dir = parts[0];
+            //get source_host and source_port
+            vector<string> parts1 = split(parts[1], ':');
+            string source_host = parts1[0];
+            string source_port = parts1[1];
+
+            //get the target_dir
+            parts = split(command_parts[2], '@');
+            string target_dir = parts[0];
+            //get target_host and target_port
+            parts1 = split(parts[1], ':');
+            string target_host = parts1[0];
+            string target_port = parts1[1];
+
+            config_entries_struct config_entry;
+            config_entry.source_dir = source_dir;
+            config_entry.source_port = atoi(source_port.c_str());
+            config_entry.source_host = source_host;
+
+            config_entry.target_dir = target_dir;
+            config_entry.target_port = atoi(target_port.c_str());
+            config_entry.target_host = target_host;
+
+            config_entry.from_console = true; 
+
+            //add to queue for the producer thread to take
+            config_entries_queue.push_front(config_entry);
+
+        } else if (command_parts[0] == "cancel") {
+
+        } else if (command_parts[0] == "shutdown") {
+
+        } else {
+            cout << "Unknown command: " << command << endl;
+            exit(1);
+        }
+
+       
 
     }
-    //printSyncInfoMemStore(sync_info_mem_store);
 
-    //while(true) {}
 
 
     return 0;

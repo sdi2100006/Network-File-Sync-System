@@ -25,6 +25,7 @@ typedef struct job {
     string target_dir;
     string filename;
     string operation;
+    bool from_console;
 } job_struct;
 
 typedef struct report_info{
@@ -45,4 +46,5 @@ typedef struct config_entries {
     string target_host;
     int target_port;
     string target_dir;
+    bool from_console;
 } config_entries_struct;
