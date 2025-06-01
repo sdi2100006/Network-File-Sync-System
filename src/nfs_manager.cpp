@@ -69,7 +69,7 @@ void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
         pthread_mutex_lock(&mtx_shut);
         bool tmp_shut = shut;
         pthread_mutex_unlock(&mtx_shut);
-        cout << "Found Buffer Full" << endl;
+        //cout << "Found Buffer Full" << endl;
 		pthread_cond_wait(&cond_nonfull, &mtx);
         pthread_mutex_lock(&mtx_shut);
         tmp_shut = shut;
@@ -92,7 +92,7 @@ int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool i
         pthread_mutex_lock(&mtx_shut);
         bool tmp_shut = shut;
         pthread_mutex_unlock(&mtx_shut);
-        cout << "Found Buffer Empty" << endl;
+        //cout << "Found Buffer Empty" << endl;
 		pthread_cond_wait(&cond_nonempty, &mtx);    //wait for the producer to put a job (check if the producer has more jobs to produce)
         pthread_mutex_lock(&mtx_shut);
         tmp_shut = shut;
@@ -198,8 +198,23 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
             place(&pool, job); //put jobs in the pool
             //cout << "Producer added a job" << endl;
             //write to manager logfile
+            if (job.filename == "." ) {
+                //send end to terminate 
+                if (job.from_console == true) {
+                    char end_msg[] = "END\n";
+                    //cout << "Sending end message to console" << endl;
+                    int bytes_written = write_all(new_sock, end_msg, strlen(end_msg));
+                    //cout << "sent to console: " << end_msg << endl;
+                    if (bytes_written == -1) {
+                        perror("write console log");
+                        exit(1);
+                    }
+                }
+                continue; 
+            }
             char log_message[1024];
             snprintf(log_message, sizeof(log_message), "[%s] Added file: %s/%s@%s:%d -> %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port);
+            //cout << "log message size: " << strlen(log_message) << endl;
             cout << log_message; //print to console
             if (write(manager_log_fd, log_message, strlen(log_message)) == -1) {
                 perror("write manager log");
@@ -242,7 +257,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
 
             break;  //if shut is true, we exit the loop
         }
-        sleep(15); //sleep for 15 seconds to simulate work
+        sleep(15); 
         //if the job is "." skip 
         if (job.filename == ".") {
             continue;
@@ -567,12 +582,15 @@ int main (int argc, char* argv[]) {
                 if ((job.source_dir == source_dir && job.target_dir == target_dir) && (job.source_host == source_host && job.target_host == target_host) && (job.source_port == atoi(source_port.c_str()) && job.target_port == atoi(target_port.c_str()))) {
                     found = true;
                     char msg[256];
+                    
                     snprintf(msg, sizeof(msg), "[%s] Already in queue: %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port);
+                    //cout << "sdhvachd" << endl;
                     cout << msg;
+
                     
                     //send to console 
                     pthread_mutex_lock(&mtx_console);
-                    cout << "Sending to console: " << msg << endl;
+                    //cout << "Sending to console: " << msg << endl;
                     int bytes_written = write_all(new_sock, msg, strlen(msg));
                     if (bytes_written == -1) {
                         perror("write console log");
@@ -583,10 +601,9 @@ int main (int argc, char* argv[]) {
                 pos = (pos + 1) % pool.size; // wrap around
             }
             pthread_mutex_unlock(&mtx);
-            char msg[256];
+            char end_msg[] = "END\n";
             if (found == true) {
-                snprintf(msg, sizeof(msg), "g g g g g g/.@g\n");
-                int bytes_written = write_all(new_sock, msg, strlen(msg));
+                int bytes_written = write_all(new_sock, end_msg, strlen(end_msg));
                 if (bytes_written == -1) {
                     perror("write console log");
                     exit(1);
