@@ -32,7 +32,6 @@ vector<char*> parse_directory(const char dirname[]) {
     DIR *dir_ptr;
     struct dirent *direntp;
     vector<char*> files;
-    //cout << "Parsing directory: " << dirname << endl;
     if( (dir_ptr = opendir(dirname) ) == NULL ) {
         perror("opendir");
     } else {
@@ -86,24 +85,20 @@ int main(int argc, char *argv[]) {
         perror("listen");
         exit(1);
     }
-    cout << "Listening for connections from manager on port " << port_number << endl;
 
     while (1) {
         struct sockaddr_in client;
         socklen_t client_len = sizeof(client);
-        cout << "Waiting for connection from manager..." << endl;
         int new_sock = accept(listening_sock, (struct sockaddr *)&client, &client_len);
 
         if (new_sock < 0) {
             perror("accept");
             exit(1);
         }
-        cout << "Accepted connection from manager on socket: "<< new_sock << endl;
 
         //read the command from the socket
         string command;
         command.clear();
-        cout << "Waiting for command from manager..." << endl;
         int bytes_read_command = 0;
         //read the command from the socket
         bytes_read_command = read_until_delim(new_sock, command, ' ');  //read until we find a space
@@ -112,7 +107,6 @@ int main(int argc, char *argv[]) {
             close(new_sock);
             exit(1);
         }
-        cout << "Command received: " << command << endl;
 
         if (command == "LIST") {
             //read the path in a loop until we find a newline
@@ -124,7 +118,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            //cout << "Path received: " << path << endl;
 
             //parse the directory and return the file names
             vector<char*> files = parse_directory(path.c_str());
@@ -134,7 +127,6 @@ int main(int argc, char *argv[]) {
                 files_list += string(files[i]) + "\n";  //add a newline after each file name
             }
             files_list += ".\n";  //add a .\n at the end to indicate the end of the list
-            //cout << "Files list: " << files_list << endl;
 
             //send it back to the manager
             int bytes_written = write_all(new_sock, files_list.c_str(), files_list.size());
@@ -143,7 +135,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            //cout << "SENT " << files_list << endl;
 
         } else if (command == "PULL") {
             //read the path in a loop until we find a newline
@@ -163,7 +154,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            //cout << "File size: " << file_size << endl;
             //get the file content
             ifstream file(path);
             if (!file) {
@@ -175,8 +165,6 @@ int main(int argc, char *argv[]) {
             buffer << file.rdbuf();
             string file_content = buffer.str();
             file.close();
-            //cout << "File content size: " << file_content.size() << endl;
-            //cout << "File content: " << file_content << endl;
 
             string pull_response = to_string(file_size) + " " + file_content;  //the first part is the file size
     
@@ -187,7 +175,6 @@ int main(int argc, char *argv[]) {
                 exit(1);
             }
 
-            //cout << "SENT " << pull_response << endl;
         } else if (command == "PUSH") {
             //read the path
             string path;
@@ -198,7 +185,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            //cout << "Path received: " << path << endl;
 
             //read the chunk size 
             string chunk_size_str;
@@ -209,7 +195,6 @@ int main(int argc, char *argv[]) {
                 close(new_sock);
                 exit(1);
             }
-            //cout << "Chunk size received: " << chunk_size_str << endl;
             int chunk_size = atoi(chunk_size_str.c_str());
             int fd = -1;
             if (chunk_size == -1) {
@@ -219,7 +204,6 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                cout << "File opened for writing: " << path << endl;
             }
             //i read the first push command 
             //now i will read the file content in chunks until i receive a chunk size of 0 with PUSH commands
@@ -236,7 +220,6 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                //cout << "Command received: " << command << endl;
 
                 //read the path 
                 string path;
@@ -247,7 +230,6 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                //cout << "Path received: " << path << endl;
 
                 //read the chunk size 
                 string chunk_size_str;
@@ -258,7 +240,6 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                //cout << "Chunk size received: " << chunk_size_str << endl;
                 int chunk_size = atoi(chunk_size_str.c_str());
 
                 if (chunk_size > 0) {
@@ -278,7 +259,6 @@ int main(int argc, char *argv[]) {
                         close(new_sock);
                         exit(1);
                     }
-                    //cout << "File opened for writing: " << path << endl;
                     //write the content to the file
                     int bytes_written = write(fd, buffer_content, bytes_read_content);
                     if (bytes_written < 0) {
@@ -287,15 +267,11 @@ int main(int argc, char *argv[]) {
                         close(new_sock);
                         exit(1);
                     }
-                    //cout << "Wrote " << bytes_written << " bytes to file: " << path << endl;
-                    //close(fd);  //close the file descriptor
                 } else if (chunk_size == 0) {
                     cout << "Received 0 chunk size, closing file: " << path << endl;
                     if (fd >= 0) {
                         close(fd);  //close the file descriptor
                         fd = -1;  //reset the file descriptor
-                    } else {
-                        //cout << "File descriptor is already closed or was never opened." << endl;
                     }
                     break;
                 }
@@ -304,7 +280,6 @@ int main(int argc, char *argv[]) {
           
         }
         //close the connection
-        cout << "Closing connection with manager: " << new_sock << endl;
         close(new_sock);
     }
     close(listening_sock);

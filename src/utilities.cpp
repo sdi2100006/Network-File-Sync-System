@@ -18,7 +18,6 @@ char* get_current_time () {
     time(&raw_time);
     time_info = localtime(&raw_time);
     strftime(formatted_time, sizeof(formatted_time), "%F %T", time_info);
-    //cout << "DEBUG: " << formatted_time << endl;
     return formatted_time;
 }
 
@@ -64,9 +63,7 @@ int read_until_delim(int socket_fd, string& buffer, char delim) {   //reads one 
     char ch;
     int total_read = 0;
     while (true) {
-        //cout << "DEBUG: Waiting to read a char..." << endl; // Debugging line
         int bytes_read = read(socket_fd, &ch, 1);
-        //cout << "DEBUG: Read char: " << ch << endl; // Debugging line
         if (bytes_read < 0) {
             perror("read");
             return -1;

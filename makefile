@@ -31,6 +31,6 @@ nfs_console.o: src/nfs_console.cpp
 
 # Clean up
 clean:
-	rm -f *.o $(OUT_MANAGER) $(OUT_WORKER) $(OUT_CONSOLE)
+	rm -f *.o $(OUT_MANAGER) $(OUT_CLIENT) $(OUT_CONSOLE)
 	clear
 
