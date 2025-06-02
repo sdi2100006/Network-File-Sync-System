@@ -98,3 +98,12 @@ int read_num_bytes(int socket_fd, char *buffer, int num_bytes) {
     }
     return total_read;
 }
+
+void cleanup(string manager_logfile) {
+    if (access(manager_logfile.c_str(), F_OK) == 0) {       //file exists
+        if (unlink(manager_logfile.c_str()) == -1) {    //delete it
+            perror("cant delete logfile");
+            exit(1);
+        }
+    }
+}
