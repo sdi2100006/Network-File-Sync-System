@@ -225,7 +225,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         struct sockaddr_in server_target;
         server_target.sin_family = AF_INET;
         server_target.sin_port = htons(job.target_port);  //in which port i will connect
-        if (inet_pton(AF_INET, job.target_host.c_str(), &server_target.sin_addr) < 0) {     //the ip that we want to connect converterd to binary
+        if (inet_pton(AF_INET, job.target_host.c_str(), &server_target.sin_addr) < 0) {     //the ip that we want to connect
             perror("inet_pton");
             exit(1);
         }
@@ -363,7 +363,6 @@ int main (int argc, char* argv[]) {
     }
 
     //read config file 
-    unordered_map<string, sync_info_struct> sync_info_mem_store;
     cleanup(manager_logfile);
     ifstream configFile(config_file);
     if (!configFile) {
@@ -390,19 +389,6 @@ int main (int argc, char* argv[]) {
         parts1 = split(parts[1], ':');
         string target_host = parts1[0];
         string target_port = parts1[1];
-
-        sync_info_struct info;
-        info.source_dir = source_dir;
-        info.source_host = source_host;
-        info.source_port = atoi(source_port.c_str());
-        info.target_dir = target_dir;
-        info.target_host = target_host;
-        info.target_port = atoi(target_port.c_str());
-        info.status = "Inactive";
-        info.error_count = 0;
-        info.active = false;
-        //info.last_sync_time = NULL;
-        sync_info_mem_store[source_dir] = info;
 
         //place all the config entries in a vector
         config_entries_struct config_entry;
