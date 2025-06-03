@@ -25,30 +25,6 @@
 
 using namespace std;
 
-#define perm 0644
-
-//parses the given directory and retruns a vector containing the file names
-vector<char*> parse_directory(const char dirname[]) {
-    DIR *dir_ptr;
-    struct dirent *direntp;
-    vector<char*> files;
-    if( (dir_ptr = opendir(dirname) ) == NULL ) {
-        perror("opendir");
-    } else {
-        while ( (direntp=readdir(dir_ptr)) != NULL ) {
-
-            if ( strcmp(direntp->d_name, ".") == 0 || strcmp(direntp->d_name, "..") == 0 ) {   //skip curent and back direcotries
-                continue;
-            }
-
-            char* file;
-
-            files.push_back(strdup(direntp->d_name));   //insert a duplacate of d_name i need to free them after SOS!!!
-        }
-        closedir(dir_ptr);
-    }
-    return files;
-}
 
 int main(int argc, char *argv[]) {
     //parse commandline args
@@ -75,12 +51,12 @@ int main(int argc, char *argv[]) {
     server.sin_family = AF_INET;
     server.sin_addr.s_addr = htonl(INADDR_ANY);
     server.sin_port = htons(port_number);
-    //bind
+    //bind to the port
     if (bind(listening_sock, (struct sockaddr *)&server, sizeof(server)) < 0) {
         perror("bind");
         exit(1);
     }
-    //listen    
+    //listen for connections
     if (listen(listening_sock, 5) < 0) {
         perror("listen");
         exit(1);
@@ -89,9 +65,9 @@ int main(int argc, char *argv[]) {
     while (1) {
         struct sockaddr_in client;
         socklen_t client_len = sizeof(client);
-        int new_sock = accept(listening_sock, (struct sockaddr *)&client, &client_len);
+        int new_sock = accept(listening_sock, (struct sockaddr *)&client, &client_len); //one connection per LIST,PULL command. One persistent connection for the whole copying of a single file using PUSH commands
 
-        if (new_sock < 0) {
+        if (new_sock == -1) {
             perror("accept");
             exit(1);
         }
@@ -138,10 +114,9 @@ int main(int argc, char *argv[]) {
 
         } else if (command == "PULL") {
             //read the path in a loop until we find a newline
-            bool error = false;
             string path;
             int bytes_read_path = 0;
-            char error_buffer[256];
+            char error_buffer[ERROR_SIZE];
             bytes_read_path = read_until_delim(new_sock, path, '\n');  //read until we find a newline
             if (bytes_read_path <0) {
                 snprintf(error_buffer, sizeof(error_buffer), "Error reading path from managers response to PULL command: %s\n", strerror(errno));
@@ -230,7 +205,7 @@ int main(int argc, char *argv[]) {
                     close(new_sock);
                     exit(1);
                 }
-                if (command != "PUSH") {
+                if (command != "PUSH") {        //  check again that all the following commands are PUSH
                     cout << "Error: expected PUSH command, received: " << command << endl;
                     close(new_sock);
                     exit(1);
@@ -259,16 +234,13 @@ int main(int argc, char *argv[]) {
 
                 if (chunk_size > 0) {
                     //read chunk_size bytes from the socket
-                    char buffer_content[1025];  
+                    char buffer_content[BUFF_SIZE];  
                     int bytes_read_content = read_num_bytes(new_sock, buffer_content, chunk_size);  //read the chunk size bytes from the socket
                     if (bytes_read_content < 0) {
                         cout << "Error reading file content from manager" << endl;
                         close(new_sock);
                         exit(1);
                     } 
-
-                    //open the file for writing in append mode
-                    //int fd = open(path.c_str(), O_WRONLY | O_APPEND);
                     if (fd < 0) {
                         cout << "Error opening file for writing: " << path << endl;
                         close(new_sock);
@@ -286,7 +258,7 @@ int main(int argc, char *argv[]) {
                     cout << "Received 0 chunk size, closing file: " << path << endl;
                     if (fd >= 0) {
                         close(fd);  //close the file descriptor
-                        fd = -1;  //reset the file descriptor
+                        fd = -1;  //NOT SURE I NEED IT, KEEP IT FOR NOW
                     }
                     break;
                 }

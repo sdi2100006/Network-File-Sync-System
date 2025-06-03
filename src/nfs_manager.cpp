@@ -21,113 +21,44 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include "../include/thread_pool.hpp"
 
 using namespace std;
 
-#define perm 0644
-
-typedef struct job_pool {
-	job_struct* jobs;       //maybe use a vector
-	int start;
-	int end;
-	int count;
-    int size;
-} job_pool_struct;
-
+/*Globals*/
 pthread_mutex_t mtx;
 pthread_cond_t cond_nonempty;
 pthread_cond_t cond_nonfull;
-job_pool_struct pool;
-
-pthread_mutex_t mtx_deque;
-
-pthread_mutex_t mtx_console;
-
 pthread_mutex_t mtx_shut;
-
+job_pool_struct pool;
+pthread_mutex_t mtx_deque;
+pthread_mutex_t mtx_console;
 int manager_log_fd;
-
 int console_sock, new_sock;
-
 bool shut = false;
-
 deque<config_entries_struct> config_entries_queue;
-
-
-
-void initialize(job_pool_struct *pool, int bufferSize) {
-	pool->start = 0;
-	pool->end = -1;
-	pool->count = 0;
-    pool->jobs = new job_struct[bufferSize];    //maybe use a vector to avoid new
-    pool->size = bufferSize;
-}
-
-void place(job_pool_struct *pool, job_struct job) {   //add a job to the pool
-	pthread_mutex_lock(&mtx);
-	while (pool->count >= pool->size) {
-        pthread_mutex_lock(&mtx_shut);
-        bool tmp_shut = shut;
-        pthread_mutex_unlock(&mtx_shut);
-		pthread_cond_wait(&cond_nonfull, &mtx);
-        pthread_mutex_lock(&mtx_shut);
-        tmp_shut = shut;
-        pthread_mutex_unlock(&mtx_shut);
-        if (tmp_shut == true) {  //if shut is true, we exit the loop
-            pthread_mutex_unlock(&mtx);
-            return;  //no more jobs to place
-        }
-	}
-	pool->end = (pool->end + 1) % pool->size;
-	pool->jobs[pool->end] = job;
-	pool->count++;
-    pthread_cond_signal(&cond_nonempty);
-	pthread_mutex_unlock(&mtx);
-}
-
-int obtain(job_pool_struct *pool, job_struct *job) { //get a job from the pool into the *job variable
-	pthread_mutex_lock(&mtx);
-	while (pool->count <= 0) {  //empty pool
-        pthread_mutex_lock(&mtx_shut);
-        bool tmp_shut = shut;
-        pthread_mutex_unlock(&mtx_shut);
-		pthread_cond_wait(&cond_nonempty, &mtx);    //wait for the producer to put a job (check if the producer has more jobs to produce)
-        pthread_mutex_lock(&mtx_shut);
-        tmp_shut = shut;
-        pthread_mutex_unlock(&mtx_shut);
-        if (tmp_shut == true) {  //if shut is true, we exit the loop
-            pthread_mutex_unlock(&mtx);
-            return 0;  //no more jobs to obtain
-        }
-        pthread_mutex_unlock(&mtx_shut);
-	}
-	*job = pool->jobs[pool->start]; //get the job from the pool
-	pool->start = (pool->start + 1) % pool->size;
-	pool->count--;
-    pthread_cond_signal(&cond_nonfull);
-	pthread_mutex_unlock(&mtx);
-	return 1;
-}
 
 void * producer(void *argp) {    //if there are jobs it puts them in the pool in order to get them fullfiled 
 	
     while (true) {   
-        pthread_mutex_lock(&mtx_shut);
+        pthread_mutex_lock(&mtx_shut);  //part of my broken shudown logic
         bool tmp_shut = shut;
         pthread_mutex_unlock(&mtx_shut);    
 
-        if (tmp_shut == true) {
+        if (tmp_shut == true) { //part of my broken shutdown logic
             break;
         }
-        if(config_entries_queue.empty()) {
+        if(config_entries_queue.empty()) { 
             continue;
         }
+
         //get an item from the config_queue
         config_entries_struct config_entry;
-        pthread_mutex_lock(&mtx_deque);
+        pthread_mutex_lock(&mtx_deque);     //because of race condition with the main thread placing items in the queue
         config_entry = config_entries_queue.front();
         config_entries_queue.pop_front();
         pthread_mutex_unlock(&mtx_deque);
+
         //connect to source_host:source_port
         int sock;
         if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
@@ -144,20 +75,22 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
         if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
             perror("connect");
         }
+
         //send LIST"
-        char msg[256];
+        char msg[COMMAND_SIZE];
         snprintf(msg, sizeof(msg),"LIST %s\n", config_entry.source_dir.c_str());
         int bytes_sent = write_all(sock, msg, strlen(msg));  //write the msg to the socket
         if (bytes_sent == -1) {
             perror("write LIST");
             exit(1);
         }
+
         //receiving the response for the LIST command
         string files_list;
         while (true) {
-            char buffer[256];
+            char buffer[COMMAND_SIZE];
             memset(buffer, 0, sizeof(buffer)); //clear the buffer
-            int bytes_read = read(sock, buffer, sizeof(buffer)-1);
+            int bytes_read = read(sock, buffer, sizeof(buffer)-1);  //space for the null terminator
             if (bytes_read == -1) {
                 perror("read files list");
                 exit(1);
@@ -168,14 +101,16 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
                 break;
             }
         }
+
+        //read files_list into a vector
         vector<string> files;
         istringstream iss(files_list);
         string file;
-        while (getline(iss, file)) {
+        while (getline(iss, file)) {   
             files.push_back(file);
         }
         for (int i = 0; i < files.size(); i++) {
-            //make a job
+            //make a job for every file in the list response
             job_struct job;
             job.source_host = config_entry.source_host;
             job.source_port = config_entry.source_port;
@@ -188,11 +123,9 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
 
             job.from_console = config_entry.from_console; 
 
-            //place the job in the pool if the pool is not full else wait on condition variable
             place(&pool, job); //put jobs in the pool
-            //write to manager logfile
             if (job.filename == "." ) {
-                //send end to terminate 
+                //send end to terminate and send the response to the console
                 if (job.from_console == true) {
                     char end_msg[] = "END\n";
                     int bytes_written = write_all(new_sock, end_msg, strlen(end_msg));
@@ -203,6 +136,8 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
                 }
                 continue; 
             }
+
+            //log Added
             char log_message[1024];
             snprintf(log_message, sizeof(log_message), "[%s] Added file: %s/%s@%s:%d -> %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port);
             if (shut == false)
@@ -213,7 +148,7 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
             }
             //send message to the console if it was from a console add command
             if (job.from_console == true) {
-                pthread_mutex_lock(&mtx_console);
+                pthread_mutex_lock(&mtx_console); 
                 int bytes_written = write_all(new_sock, log_message, strlen(log_message));
                 if (bytes_written == -1) {
                     perror("write console log");
@@ -224,7 +159,7 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
         }
         close(sock);
 	}
-    //signal no more jobs 
+    //signal NONEMPTY for worker to wake up. Just for safety for the shutdown. ITS BROKEN
     pthread_mutex_lock(&mtx);
     pthread_cond_broadcast(&cond_nonempty);
     pthread_mutex_unlock(&mtx);
@@ -233,24 +168,25 @@ void * producer(void *argp) {    //if there are jobs it puts them in the pool in
 
 void * worker(void *argp) {   //get jobs from the pool and fullfil them 
     while (true) {
-        pthread_mutex_lock(&mtx_shut);
+        pthread_mutex_lock(&mtx_shut);  //for my broken shutdown logic
         bool tmp_shut = shut;
         pthread_mutex_unlock(&mtx_shut);
 
-        if (tmp_shut == true) {
+        if (tmp_shut == true) {     //for my broken shudown logic
             break;
         }
+
         //grab a job from the pool
         job_struct job;
-        obtain(&pool, &job); //get a job from the pool. if there are none it blocks and waits for a job to be added
+        obtain(&pool, &job); 
 
-        pthread_mutex_lock(&mtx_shut);
+        pthread_mutex_lock(&mtx_shut);  //broken shutdown logic
         bool tmp_shut3 = shut;
         pthread_mutex_unlock(&mtx_shut);
         if (tmp_shut3 == true) {
             break;  //if shut is true, we exit the loop
         }
-        sleep(15); 
+        //sleep(15); 
         //if the job is "." skip 
         if (job.filename == ".") {
             continue;
@@ -262,6 +198,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             break;  //if shut is true, we exit the loop
         }
 
+        //connect to source_host:source_port
         int sock_source;
         if ((sock_source = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
             strerror(errno);
@@ -295,8 +232,9 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         if (connect(sock_target, (struct sockaddr*)&server_target, sizeof(server_target)) < 0) {
             perror("connect");
         }
+
         //send pull to client t pull data from source 
-        char msg[256];
+        char msg[COMMAND_SIZE];
         snprintf(msg, sizeof(msg),"PULL %s/%s\n", job.source_dir.c_str(), job.filename.c_str());
         
         int bytes_written = write_all(sock_source, msg, strlen(msg));  //write the msg to the socket
@@ -318,7 +256,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             //read the error message after the -1
             string error_buffer;
             int bytes_read = read_until_delim(sock_source, error_buffer, '\n');  //read until we find a newline
-            char log_pull_message[1024];
+            char log_pull_message[BUFF_SIZE];
             snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [ERROR] [%s]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), error_buffer.c_str());
             if (write(manager_log_fd, log_pull_message, strlen(log_pull_message)) == -1) {
                 perror("write manager log pull");
@@ -329,23 +267,23 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             continue;
         }
 
-        int total_bytes_pulled = 0;
+        int total_bytes_pulled = 0; 
         int total_bytes_pushed = 0;
 
-        //send a PUSH to the target to create nd open the file
+        //send a PUSH to the target to create and open the file
         string push_command = "PUSH " + job.target_dir + "/" + job.filename + " " + "-1 ";
         int bytes_written_push = write_all(sock_target, push_command.c_str(), push_command.length());
         if (bytes_written_push == -1) {
             perror("write PUSH");
             exit(1);
         }
+
         int total_read = 0;
-        while (total_read < file_size) {
+        while (total_read < file_size) {    //loop to keep sending PUSH commands until we finish with the whole file
             int tmp_bytes_read = 0;
-            char tmp_file_content[1024];
-            tmp_bytes_read = read(sock_source, tmp_file_content, 1024 -1);
-            if (tmp_bytes_read == -1) {
-                                
+            char tmp_file_content[BUFF_SIZE];
+            tmp_bytes_read = read(sock_source, tmp_file_content, BUFF_SIZE -1); //keep space for null terminator
+            if (tmp_bytes_read == -1) {               
                 exit(1);
             }
             total_bytes_pulled += tmp_bytes_read;
@@ -369,15 +307,16 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             perror("write PUSH close");
             exit(1);
         }
-        //LOG PULL and PUSH
-        char log_pull_message[1024];
+
+        //LOG the total PULL and PUSH for the specific file
+        char log_pull_message[BUFF_SIZE];
         snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [SUCCESS] [%d bytes pulled]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), total_bytes_pulled);
 
         if (write(manager_log_fd, log_pull_message, strlen(log_pull_message)) == -1) {
             perror("write manager log pull");
             exit(1);
         }
-        char log_push_message[1024];
+        char log_push_message[BUFF_SIZE];
         snprintf(log_push_message, sizeof(log_push_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PUSH] [SUCCESS] [%d bytes pushed]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), total_bytes_pushed);
         if (write(manager_log_fd, log_push_message, strlen(log_push_message)) == -1) {
             perror("write manager log push");
@@ -387,7 +326,6 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
         close(sock_source);
         close(sock_target);
     }
-    //signal no more jobs
     pthread_exit(NULL);
 }
 
@@ -426,7 +364,6 @@ int main (int argc, char* argv[]) {
 
     //read config file 
     unordered_map<string, sync_info_struct> sync_info_mem_store;
-
     cleanup(manager_logfile);
     ifstream configFile(config_file);
     if (!configFile) {
@@ -482,7 +419,7 @@ int main (int argc, char* argv[]) {
         config_entries_queue.push_back(config_entry);
     }
 
-    //open managerlogfile with O_APPEND because it is atomic 
+    //open managerlogfile with O_APPEND
     manager_log_fd = open(manager_logfile.c_str(), O_WRONLY | O_CREAT | O_APPEND, perm);
 
     //create socket for receiving messages from nfs_console. Its GLOBAL because producer needs to access it 
@@ -496,12 +433,12 @@ int main (int argc, char* argv[]) {
     server.sin_port = htons(port_number);
     
     bind(console_sock, (struct sockaddr *)&server, sizeof(server));
-    //listen for connections 
+    
     if (listen(console_sock, 5) < 0) {
         perror("listen");
         exit(1);
     }
-    //init worker thread pool of worker_limit threads
+    //init worker thread pool of worker_limit threads + required mutexes
     initialize(&pool, bufferSize);
     pthread_mutex_init(&mtx, 0);
 	pthread_cond_init(&cond_nonempty, 0);
@@ -512,11 +449,12 @@ int main (int argc, char* argv[]) {
     for (int i=0 ; i<worker_limit ; i++) {
         pthread_create(&workers[i], NULL, worker, NULL);
     }
+
     //start producer thread
     pthread_t prodcuer_thread;
     pthread_create(&prodcuer_thread, NULL, producer, &config_entries_queue);
 
-    //accept a connection
+    //accept a connection from a client
     struct sockaddr_in client;
     socklen_t client_len = sizeof(client);
     new_sock = accept(console_sock, (struct sockaddr *)&client, &client_len);
@@ -559,7 +497,7 @@ int main (int argc, char* argv[]) {
             config_entry.target_port = atoi(target_port.c_str());
             config_entry.target_host = target_host;
 
-            //check if there is in the queue
+            //check if there is in the queue already
             pthread_mutex_lock(&mtx);
             int pos = pool.start;
             bool found = false;
@@ -567,12 +505,11 @@ int main (int argc, char* argv[]) {
                 job_struct job = pool.jobs[pos];
                 if ((job.source_dir == source_dir && job.target_dir == target_dir) && (job.source_host == source_host && job.target_host == target_host) && (job.source_port == atoi(source_port.c_str()) && job.target_port == atoi(target_port.c_str())) && (job.filename != ".")) {
                     found = true;
-                    char msg[256];
+                    char msg[COMMAND_SIZE];
                     
                     snprintf(msg, sizeof(msg), "[%s] Already in queue: %s/%s@%s:%d\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port);
                     if(shut == false)
                         cout << msg;
-
                     
                     //send to console 
                     pthread_mutex_lock(&mtx_console);
@@ -583,7 +520,7 @@ int main (int argc, char* argv[]) {
                     }
                     pthread_mutex_unlock(&mtx_console);
                 }
-                pos = (pos + 1) % pool.size; // wrap around
+                pos = (pos + 1) % pool.size; //CIRCULAR queue
             }
             pthread_mutex_unlock(&mtx);
             char end_msg[] = "END\n";

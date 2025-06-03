@@ -18,3 +18,5 @@ int read_until_delim(int socket_fd, string& buffer, char delim);
 int read_num_bytes(int socket_fd, char *buffer, int num_bytes);
 
 void cleanup(string manager_logfile);
+
+vector<char*> parse_directory(const char dirname[]);

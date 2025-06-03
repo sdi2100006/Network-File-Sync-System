@@ -46,17 +46,13 @@ int main(int argc, char *argv[]) {
                 exit(1);
         }
     }
-
-
     cleanup(console_logfile);  //cleanup the console logfile if it exists
-
-    //open console logfile
-    ofstream logfile(console_logfile);
+    ofstream logfile(console_logfile);    //open console logfile
 
     //create soccket for manager communication
     int sock;
     sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) {
+    if (sock == -1) {
         perror("socket creation");
         exit(1);
     }
@@ -64,7 +60,6 @@ int main(int argc, char *argv[]) {
     server.sin_family = AF_INET;
     server.sin_addr.s_addr = inet_addr(host_ip.c_str());
     server.sin_port = htons(host_port);
-    
     if (connect(sock, (struct sockaddr*)&server, sizeof(server)) < 0) {
         perror("connect");
         exit(1);
@@ -75,7 +70,6 @@ int main(int argc, char *argv[]) {
         cout << "> ";
         string user_input;
         getline(cin, user_input);
-
         istringstream iss(user_input);
         vector<string> command;
         string command_part;
@@ -84,7 +78,6 @@ int main(int argc, char *argv[]) {
         }
 
         bool command_error = false;
-
         if (command[0] == "add") {
             if (command.size() != 3) {
                 command_error = true;
@@ -107,8 +100,7 @@ int main(int argc, char *argv[]) {
             }
         } else {
             command_error = true;
-        }
-        
+        } 
         if (command_error == true) {
             cout << "command error try again" << endl;
             continue;
@@ -122,6 +114,7 @@ int main(int argc, char *argv[]) {
             close(sock);
             exit(1);
         }
+
         //read responses from manager
         while (true) {
             string response;
@@ -132,13 +125,11 @@ int main(int argc, char *argv[]) {
                 exit(1);
             }
 
-            if (response == "END") {
+            if (response == "END") {       //after each command the manager sends END to signal that the command was sent 
                 break;  //end of response
             }
             cout << response << endl;
             logfile << response << endl; 
-            //write response to console logfile
-            //[2025-02-10 10:00:01] Added file: /dir1/file1@1.2.3.4:8080(4) -> /dir2/file1@4.5.6.7:8090
 
             vector<string> response_parts = split(response, ' ');
             string path;
@@ -147,7 +138,7 @@ int main(int argc, char *argv[]) {
             vector<string> source_parts;
             string file;
 
-            if (response_parts.size() > 6) {
+            if (response_parts.size() > 6) {    //response of this format: [2025-02-10 10:00:01] Added file: /dir1/file1@1.2.3.4:8080 ->/dir2/file1@4.5.6.7:8090
                 path = response_parts[4];  
                 //dir1/file1 (0) @1.2.3.4:8080
                 path_parts = split(path, '@');
@@ -155,7 +146,7 @@ int main(int argc, char *argv[]) {
                 source_parts = split(path_parts[0], '/');
                 string file = source_parts[source_parts.size() - 1]; 
 
-            } else {
+            } else {        //response of this format: [2025-02-10 10:00:01] Already in queue: /dir1/file1@1.2.3.4:8080
                 path = response_parts[5];
                 //dir1/file1 (0) @1.2.3.4:8080
                 path_parts = split(path, '@');
@@ -165,6 +156,5 @@ int main(int argc, char *argv[]) {
             }
         }
     }
-
-
+    return 0;
 }

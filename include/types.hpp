@@ -3,6 +3,11 @@
 
 using namespace std;
 
+#define perm 0644
+#define ERROR_SIZE 256
+#define BUFF_SIZE 1024
+#define COMMAND_SIZE 256
+
 typedef struct sync_info {
     string source_host;
     int source_port;
