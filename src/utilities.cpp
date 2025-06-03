@@ -65,10 +65,9 @@ int read_until_delim(int socket_fd, string& buffer, char delim) {   //reads one 
     while (true) {
         int bytes_read = read(socket_fd, &ch, 1);
         if (bytes_read < 0) {
-            perror("read");
             return -1;
         } 
-        if (bytes_read == 0) { // EOF
+        if (bytes_read == 0) { //EOF
             break;
         }
         total_read += bytes_read;
@@ -88,7 +87,7 @@ int read_num_bytes(int socket_fd, char *buffer, int num_bytes) {
             perror("read");
             return -1;
         }
-        if (bytes_read == 0) { // EOF
+        if (bytes_read == 0) { //EOF
             break;
         }
         total_read += bytes_read;

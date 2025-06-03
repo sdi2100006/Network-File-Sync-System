@@ -314,6 +314,20 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             exit(1);
         }
         int file_size = atoi(file_size_str.c_str());
+        if (file_size == -1) { //mean there was an error
+            //read the error message after the -1
+            string error_buffer;
+            int bytes_read = read_until_delim(sock_source, error_buffer, '\n');  //read until we find a newline
+            char log_pull_message[1024];
+            snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [ERROR] [%d]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), error_buffer.c_str());
+            if (write(manager_log_fd, log_pull_message, strlen(log_pull_message)) == -1) {
+                perror("write manager log pull");
+                exit(1);
+            }
+            close(sock_source);
+            close(sock_target);
+            continue;
+        }
 
         int total_bytes_pulled = 0;
         int total_bytes_pushed = 0;
@@ -332,7 +346,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             char tmp_file_content[1024];
             tmp_bytes_read = read(sock_source, tmp_file_content, 1024 -1);
             if (tmp_bytes_read == -1) {
-                perror("read file content");
+                                
                 exit(1);
             }
             total_bytes_pulled += tmp_bytes_read;

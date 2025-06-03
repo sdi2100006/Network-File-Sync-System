@@ -138,28 +138,43 @@ int main(int argc, char *argv[]) {
 
         } else if (command == "PULL") {
             //read the path in a loop until we find a newline
+            bool error = false;
             string path;
             int bytes_read_path = 0;
+            char error_buffer[256];
             bytes_read_path = read_until_delim(new_sock, path, '\n');  //read until we find a newline
             if (bytes_read_path <0) {
-                cout << "Error reading path from manager" << endl;
+                snprintf(error_buffer, sizeof(error_buffer), "Error reading path from managers response to PULL command: %s\n", strerror(errno));
+                string error_response = "-1 " + string(error_buffer);  
+                int bytes_written = write_all(new_sock, error_response.c_str(), error_response.size());  //write the response to the socket
+                if (bytes_written < 0) {
+                    //cout << "Error writing pull response to manager" << endl;
+                    perror("write pull response");
+                    exit(1);
+                }
                 close(new_sock);
-                exit(1);
+                continue;
             }
 
             //get the file size
             int file_size = get_file_size(path);
             if (file_size < 0) {
-                cout << "Error getting file size" << endl;
+                perror("get_file_size");
                 close(new_sock);
                 exit(1);
             }
             //get the file content
             ifstream file(path);
             if (!file) {
-                cout << "Error opening file: " << path << endl;
+                snprintf(error_buffer, sizeof(error_buffer), "Error opening file: %s\n", strerror(errno));
+                string error_response = "-1 " + string(error_buffer);  //the first part is the file size
+                int bytes_written = write_all(new_sock, error_response.c_str(), error_response.size());  //write the response to the socket
+                if (bytes_written < 0) {
+                    cout << "Error writing pull response to manager" << endl;
+                    exit(1);
+                }
                 close(new_sock);
-                exit(1);
+                continue;
             }
             stringstream buffer;
             buffer << file.rdbuf();
