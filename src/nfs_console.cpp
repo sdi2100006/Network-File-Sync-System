@@ -47,6 +47,9 @@ int main(int argc, char *argv[]) {
         }
     }
 
+
+    cleanup(console_logfile);  //cleanup the console logfile if it exists
+
     //open console logfile
     ofstream logfile(console_logfile);
 

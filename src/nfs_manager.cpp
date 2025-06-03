@@ -319,7 +319,7 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             string error_buffer;
             int bytes_read = read_until_delim(sock_source, error_buffer, '\n');  //read until we find a newline
             char log_pull_message[1024];
-            snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [ERROR] [%d]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), error_buffer.c_str());
+            snprintf(log_pull_message, sizeof(log_pull_message), "[%s] [%s/%s@%s:%d] [%s/%s@%s:%d] [%lu] [PULL] [ERROR] [%s]\n", get_current_time(), job.source_dir.c_str(), job.filename.c_str(), job.source_host.c_str(), job.source_port, job.target_dir.c_str(), job.filename.c_str(), job.target_host.c_str(), job.target_port, pthread_self(), error_buffer.c_str());
             if (write(manager_log_fd, log_pull_message, strlen(log_pull_message)) == -1) {
                 perror("write manager log pull");
                 exit(1);
@@ -339,7 +339,6 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
             perror("write PUSH");
             exit(1);
         }
-
         int total_read = 0;
         while (total_read < file_size) {
             int tmp_bytes_read = 0;
@@ -360,7 +359,6 @@ void * worker(void *argp) {   //get jobs from the pool and fullfil them
                 perror("write PUSH");
                 exit(1);
             }
-
             total_bytes_pushed += tmp_bytes_read;
         }
 
