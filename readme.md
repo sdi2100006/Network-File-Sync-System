@@ -1,4 +1,4 @@
-# hw1-sdi2100006
+# hw2-sdi2100006
 Name: Konstantinos Arastsiaris  
 AM: 1115202100006 
 
@@ -55,23 +55,16 @@ If command == PUSH:
 ### THREAD_POOL
 The logic of the code is from the course slides L13, page 65
 
-
-
-
-
-
-
-
 ## 2. Design Decisions
 ### NFS_MANAGER
-- 
+- Used 2 threads. One producer thread resposnible for putting jobs in the pool and one worker thread resposnible for completing sync jobs.
+- All the variables, file descriptors and data structs usedd by threads are global in order for esy access.
+- Mutex mtx is responsible for locking and unlocking the pool in order for jobs to be added and removed. For that purpose i also use 2 condition variables. One for signaling that the pool in non-empty and one for signaling that the pool is non-full in order for the threads to wait.\
+- Mutex deque is for avoiding race condition between the produce thread grabbng jobs from the deque and puting hem in the pool and the main thread that puts jobs in the deque when the add command is received.
+- Mutex console is for avoiding race condition when the producer and the main thread are writing things to the console socket at the same time.
+- I used a deque for all the directories that need syncing to be placed at first and then the producer thread grabs directories from there sends LIST receives files and puts the jobs in the pool. I used deque because if we receive an add command  th directory will get placed at the front of the deque ensuring that this directory gets synced first.
+- Helper functin write_all responsible for ensuring that all the bytes where written in the socket.
+- Helper function read_intil_delim resposnible for reading from the socket byte by byte until a delimeter is received. Used for reading untill \n hat signlaled the end of the command.
+- Helper function read_num_bytes responsible for reading constantly from a socket untll num bytes are received. 
 
-## 3. Assumptions
-- **The users enters correct existing directories**: There is some error handling for wrong directories and commands given by the user but i dont check all cases.
-- **Either use absolute or relative paths for the entirety of the program**: Because the directory path is used as the key to the unordered map. I used relative paths for testing so i hope that by making the buffer sizes bigger i accommodated for absolute paths.
-- **Sync command SKIP message**: [2025-03-30 10:24:00] Sync already in progress /home/user/docs is gonna be printed if there is another worker for the same directory actively running at the exact same time the command was given. 
-- **Before the program is terminated with shutdown all the congif file jobs will have finished**
 
-## 4. How to run 
-- Compile using **"Make"**
-- Run like this **"./fss_manager -l <manager_logfile> -c <config_file> -n <worker_limit>"** and **"./fss_console -l <console-logfile>"**
